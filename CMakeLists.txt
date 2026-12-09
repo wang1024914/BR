@@ -42,14 +42,30 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined library search paths
 )
 
+# FreeRTOS kernel (FreeRTOS-LTS 202604.01-LTS / Kernel V11.3.1)
+set(FREERTOS_KERNEL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Middlewares/FreeRTOS-Kernel)
+
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/app_freertos.c
+
+    # FreeRTOS kernel
+    ${FREERTOS_KERNEL_DIR}/tasks.c
+    ${FREERTOS_KERNEL_DIR}/queue.c
+    ${FREERTOS_KERNEL_DIR}/list.c
+    ${FREERTOS_KERNEL_DIR}/timers.c
+    ${FREERTOS_KERNEL_DIR}/event_groups.c
+    ${FREERTOS_KERNEL_DIR}/stream_buffer.c
+    ${FREERTOS_KERNEL_DIR}/portable/GCC/ARM_CM7/r0p1/port.c
+    ${FREERTOS_KERNEL_DIR}/portable/MemMang/heap_4.c
 )
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined include paths
+    ${FREERTOS_KERNEL_DIR}/include
+    ${FREERTOS_KERNEL_DIR}/portable/GCC/ARM_CM7/r0p1
 )
 
 # Add project symbols (macros)

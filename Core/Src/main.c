@@ -21,7 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "app_freertos.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -117,7 +117,8 @@ int main(void)
   MX_USART6_UART_Init();
   MX_USART10_UART_Init();
   /* USER CODE BEGIN 2 */
-
+  /* 创建应用任务并启动 FreeRTOS 调度器（正常情况下不返回） */
+  App_FreeRTOS_Init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
