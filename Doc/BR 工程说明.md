@@ -16,6 +16,10 @@
 
 ## 2. 外设与引脚
 
+> 引脚按原理图核对过，依据《h7 易超凡版使用注意手册》（`/home/wcgood/资料/h7易超凡版使用注意手册.md`）。
+> **不要照搬 CubeMX 模板默认值** —— 模板给的 `FDCAN1=PA11/PA12`、`FDCAN2=PB12/PB13`
+> 与本板完全不符，现象是电机永远收不到反馈。
+
 | 外设 | 引脚 | 配置 | 备注 |
 |---|---|---|---|
 | USART1 | PB14 TX / PB15 RX | 115200 8N1 | 当前作为调试串口 |
@@ -23,13 +27,44 @@
 | USART3 | PB10 TX / PB11 RX | 115200 8N1 | 用途待定 |
 | USART6 | PC6 TX / PC7 RX | 115200 8N1 | 用途待定 |
 | USART10 | PE2 RX / PE3 TX | 115200 8N1 | 用途待定（PE2/PE3 用了两个不同 AF） |
-| FDCAN1 | PA11 RX / PA12 TX | Classic，Normal | 电机总线候选 |
-| FDCAN2 | PB12 RX / PB13 TX | Classic，Normal | 电机总线候选 |
-| FDCAN3 | PD12 RX / PD13 TX | Classic，Normal | 电机总线候选 |
+| FDCAN1 | **PD0 RX / PD1 TX** | Classic，1 Mbps | M3508 驱动电机（CN5） |
+| FDCAN2 | **PB5 RX / PB6 TX** | Classic，1 Mbps | GM6020 转向电机（CN4） |
+| FDCAN3 | PD12 RX / PD13 TX | Classic，1 Mbps | 备用（CN6） |
 
 全部外设均**未开启** DMA，UART 也没有中断。FDCAN 的收发 FIFO 与 NVIC 已配好
 （FDCAN1 RX 16 / FDCAN2/3 RX 8、三路 TX 32 帧，IT0 中断优先级 5），报文 RAM 偏移
 分别为 0 / 194 / 356，接收走中断。详见第 5 节。
+
+## 2.4 电源使能
+
+板的供电是分三路受控的，引脚都在 GPIOC：
+
+| 引脚 | 宏（`Core/Inc/main.h`） | 上电电平 | 开关器件 | 产生的轨 | 供什么 |
+|---|---|---|---|---|---|
+| **PC15** | `POWER_5V_EN` | **高** | TPS5450 | 受控 VCC_5V | CN2 / CN3 / CN6 的 5V（ELRS 等） |
+| **PC13** | `POWER_OUT2_EN` | 低 | Q3 | VCC_OUT1 | CN4（CAN2 / GM6020 24V） |
+| **PC14** | `POWER_OUT1_EN` | 低 | Q5 | VCC_OUT2 | CN5（CAN1 / M3508 24V） |
+
+**两个容易踩的点：**
+
+1. **编号是交叉的**：`POWER_OUT2_EN`(PC13) 控制的是 `VCC_OUT1`，`POWER_OUT1_EN`(PC14) 控制的是
+   `VCC_OUT2`。按名字直觉接会反。
+2. **受控 5V 依赖 24V 输入**：VCC_5V 由 TPS5450 从 VCC_IN(24V) 降压得到。只插 USB 时
+   只有常供的 VCC_5VS（给 MCU 和 CAN 收发器），**CN2 上的 ELRS 不会亮也不会发数据**。
+
+上电顺序按手册来：先用 `HAL_GPIO_WritePin()` 把电平锁死（此时引脚还是输入态，写 BSRR 只改 ODR），
+再 `HAL_GPIO_Init()` 切成推挽输出，避免配置瞬间的毛刺。`MX_GPIO_Init()` 里就是这么写的：
+
+```c
+HAL_GPIO_WritePin(GPIOC, POWER_OUT2_EN_Pin|POWER_OUT1_EN_Pin, GPIO_PIN_RESET);
+HAL_GPIO_WritePin(GPIOC, POWER_5V_EN_Pin, GPIO_PIN_SET);
+GPIO_InitStruct.Pin = POWER_OUT2_EN_Pin|POWER_OUT1_EN_Pin|POWER_5V_EN_Pin;
+GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+```
+
+也就是说 **默认只开 5V，两路电机 24V 保持关闭**。需要给电机上电时，在控制层初始化里把
+对应的 `POWER_OUTx_EN` 置高；调试阶段不上电也能安全地烧录和看心跳。
 
 ## 2.5 设备层（BSP + Motor）
 
@@ -135,6 +170,8 @@ if (M2006_GetState(1U, &state) == M2006_OK) {
    而 DMA1/DMA2 访问不到 DTCM。以后加 DMA 时，缓冲区要放到 RAM_D1/RAM_D2
    （在链接脚本里新增段并用 `__attribute__((section(...)))` 指定）。
 7. 五个串口的用途尚未定义，`Doc/` 下还没有遥控器控制手册（本工程暂无遥控接收代码）。
+   按板子接线，ELRS 接在 **UART7（PE7/PE8，420000）**，而 BR 目前没有这颗外设，
+   要做遥控得先在 `.ioc` 里加 UART7 + DMA1_Stream0 循环接收，并注意缓冲区必须放 D2 SRAM。
 8. **DJI 发送接口每调用一次就发一整帧**（从 `Code` 原样继承）：`0x200/0x1FF/0x2FF`
    一帧承载 4 个电机，现在给单个电机调一次 `CANx_Send_DJI_Motor()` 就会整帧发出，
    其余 3 个 slot 仍是旧值。8 个电机接同一路 CAN 时会多出数倍总线负载，

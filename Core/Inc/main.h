@@ -57,8 +57,19 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define POWER_OUT2_EN_Pin GPIO_PIN_13
+#define POWER_OUT2_EN_GPIO_Port GPIOC
+#define POWER_OUT1_EN_Pin GPIO_PIN_14
+#define POWER_OUT1_EN_GPIO_Port GPIOC
+#define POWER_5V_EN_Pin GPIO_PIN_15
+#define POWER_5V_EN_GPIO_Port GPIOC
 
 /* USER CODE BEGIN Private defines */
+/* 命名与网络对应关系（容易搞反）：
+ *   POWER_OUT2_EN(PC13) -> VCC_OUT1 -> CN4（CAN2 / GM6020 24V）
+ *   POWER_OUT1_EN(PC14) -> VCC_OUT2 -> CN5（CAN1 / M3508 24V）
+ *   POWER_5V_EN(PC15)   -> TPS5450  -> 受控 VCC_5V，供 CN2/CN3/CN6，且需要 24V 输入
+ */
 
 /* USER CODE END Private defines */
 
