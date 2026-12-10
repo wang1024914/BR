@@ -4,6 +4,7 @@
 
 #include "board_config.h"
 #include "m2006.h"
+#include "remote_revice.h"
 
 /*
  * 任务定义风格（与 2027Robocon/R1 保持一致，新增任务照此办理）：
@@ -29,6 +30,12 @@ static void DebugTask(void *pvParameters);
 #define MOTOR_TASK_PERIOD_MS   1U
 TaskHandle_t motor_task_handle;
 static void MotorTask(void *pvParameters);
+
+#define REMOTE_TASK_STACK      256U
+#define REMOTE_TASK_PRIORITY   4U
+#define REMOTE_TASK_PERIOD_MS  2U
+TaskHandle_t remote_task_handle;
+static void RemoteTask(void *pvParameters);
 
 #define DEBUG_HEARTBEAT_DIV    (DEBUG_HEARTBEAT_PERIOD_MS / DEBUG_TASK_PERIOD_MS)
 _Static_assert((DEBUG_HEARTBEAT_DIV > 0U),
@@ -67,6 +74,13 @@ static void StartTask(void *pvParameters)
                       NULL,
                       (UBaseType_t)MOTOR_TASK_PRIORITY,
                       &motor_task_handle);
+
+    (void)xTaskCreate(RemoteTask,
+                      "RemoteTask",
+                      (configSTACK_DEPTH_TYPE)REMOTE_TASK_STACK,
+                      NULL,
+                      (UBaseType_t)REMOTE_TASK_PRIORITY,
+                      &remote_task_handle);
 
     vTaskDelete(NULL);
 }
@@ -108,6 +122,21 @@ static void MotorTask(void *pvParameters)
     {
         M2006_Update();
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(MOTOR_TASK_PERIOD_MS));
+    }
+}
+
+
+/* 遥控接收任务：正常情况下 RC_Receive() 立即返回，UART 出错时它会重挂 DMA。 */
+static void RemoteTask(void *pvParameters)
+{
+    TickType_t last_wake_time = xTaskGetTickCount();
+
+    (void)pvParameters;
+
+    for (;;)
+    {
+        RC_Receive();
+        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(REMOTE_TASK_PERIOD_MS));
     }
 }
 

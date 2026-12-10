@@ -10,5 +10,7 @@ void freertos_start(void);
 
 extern TaskHandle_t start_task_handle;
 extern TaskHandle_t debug_task_handle;
+extern TaskHandle_t motor_task_handle;
+extern TaskHandle_t remote_task_handle;
 
 #endif

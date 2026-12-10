@@ -12,6 +12,9 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Device/Motor/dji_motor.c
     Device/Motor/dm_motor.c
     Device/Motor/m2006.c
+
+    Device/Remote/remote_control.c
+    Device/Remote/remote_revice.c
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
@@ -19,6 +22,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/BSP
     ${CMAKE_CURRENT_SOURCE_DIR}/Config
     ${CMAKE_CURRENT_SOURCE_DIR}/Device/Motor
+    ${CMAKE_CURRENT_SOURCE_DIR}/Device/Remote
 )
 
 # FreeRTOS 应用层：只在使用 RTOS 时编译并链接内核

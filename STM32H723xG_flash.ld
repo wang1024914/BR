@@ -214,6 +214,24 @@ SECTIONS
   PROVIDE( __arm32_tls_tcb_offset = MAX(8, __tls_align) );
   PROVIDE( __arm64_tls_tcb_offset = MAX(16, __tls_align) );
 
+  /*----------------------------------------------------------------------------*/
+  /* DMA 缓冲区                                                                */
+  /* DMA1/DMA2 无法访问 DTCM(0x20000000)，缓冲区必须落在 D2 SRAM(0x30000000)。   */
+  /* 这里把 remote_revice.c 里的 static rx_buff[] 抢过来：该文件按"原样迁移"     */
+  /* 未作任何改动，因此靠段名 .bss.rx_buff 定位（-fdata-sections 会为每个变量     */
+  /* 单独生成 .bss.<变量名> 段）。                                              */
+  /* 注意：若将来改了 rx_buff 的变量名，必须同步改这里，否则它会静默落回 DTCM，   */
+  /* 现象是 DMA 看似正常启动却一帧数据都收不到。                                 */
+  /*----------------------------------------------------------------------------*/
+  .dma_buffer (NOLOAD) :
+  {
+    . = ALIGN(32);
+    *(.dma_buffer)
+    *(.dma_buffer*)
+    *(.bss.rx_buff)
+    *(.bss.rx_buff.*)
+    . = ALIGN(32);
+  } >RAM_D2
   .bss (NOLOAD) : ALIGN(4)
   {
     *(.bss)

@@ -26,6 +26,7 @@
 | USART2 | PA2 TX / PA3 RX | 115200 8N1 | 用途待定 |
 | USART3 | PB10 TX / PB11 RX | 115200 8N1 | 用途待定 |
 | USART6 | PC6 TX / PC7 RX | 115200 8N1 | 用途待定 |
+| UART7 | **PE7 RX / PE8 TX** | **420000 8N1** + DMA1_Stream0 循环接收 | ELRS 遥控（CN2） |
 | USART10 | PE2 RX / PE3 TX | 115200 8N1 | 用途待定（PE2/PE3 用了两个不同 AF） |
 | FDCAN1 | **PD0 RX / PD1 TX** | Classic，1 Mbps | M3508 驱动电机（CN5） |
 | FDCAN2 | **PB5 RX / PB6 TX** | Classic，1 Mbps | GM6020 转向电机（CN4） |
@@ -127,6 +128,61 @@ if (M2006_GetState(1U, &state) == M2006_OK) {
 目前 `User/Application/freertos_start.c` 里的 `MotorTask` 只驱动 M2006，
 **DJI 电机上电后不会自动发帧**——接控制层时按 `AGENTS.md` 的模板补发帧任务。
 
+## 2.6 遥控接收（UART7 + ELRS/CRSF）
+
+从 `Code` 工程**原样迁移**：`User/Device/Remote/remote_revice.c`（216 行）与 `.h`，
+以及空占位的 `remote_control.c/h`（`Code` 里本来就是 0 字节）。两处代码逻辑未作任何修改。
+
+### 数据通路
+
+```
+ELRS 接收机 --(ETH 3 脚 TX)--> CN2 4 脚 PE7(UART7_RX)
+        UART7 420000 8N1
+        DMA1_Stream0 循环接收 + IDLE 事件
+        HAL_UARTEx_RxEventCallback()  -> 按字节找 0xC8 帧头、读长度、组整帧
+        RC_Frame_Analysis()           -> 解析 16 通道，写 volatile ELRS_t Elrs
+        2 ms RemoteTask 里调 RC_Receive()（正常立即返回，UART 出错时重挂 DMA）
+```
+
+上层直接读 `Elrs.right_x` / `Elrs.left_y` / `Elrs.A` 等联合体成员，不必记 `ch[]` 下标。
+
+### 缓冲区位置（关键）
+
+`remote_revice.c` 里的 `static uint8_t rx_buff[64]` 是 DMA 的目的地址。因为代码保持原样未改，
+它的落点是靠**链接脚本**决定的：`STM32H723xG_flash.ld` 里新增了 `.dma_buffer` 段（放在 **RAM_D2**），
+并把 `.bss.rx_buff` 从 `.bss` 的通配里抢过来。
+
+```ld
+.dma_buffer (NOLOAD) :
+{
+  . = ALIGN(32);
+  *(.dma_buffer)
+  *(.dma_buffer*)
+  *(.bss.rx_buff)
+  . = ALIGN(32);
+} >RAM_D2
+```
+
+验证：
+
+```bash
+arm-none-eabi-nm build/Debug/BR.elf | grep rx_buff
+# 期望 30000000 b rx_buff   （RAM_D2；若显示 2000xxxx 说明落回 DTCM，DMA 收不到数据）
+```
+
+> ⚠️ 这段是**按变量名耦合**的：如果以后把 `rx_buff` 改名，必须同步改链接脚本，
+> 否则它会静默落回 DTCM，现象是"DMA 启动正常却一帧都收不到"。
+
+### 已知问题（原样迁移，暂未修）
+
+1. `RC_Frame_Analysis()` 里 `int16_t channels[16]` 只赋值了 `[0..11]`，随后循环把 16 个都拷进
+   `Elrs.ch[]`，所以 `ch[12..15]` 是栈上的随机值。
+2. `RC_Start_DMA()` 清了 UART 错误标志，但没关 `USART_CR3_EIE`。连续流接收时一次 ORE
+   就可能把 DMA 中止，建议按手册加上 `CLEAR_BIT(huart7.Instance->CR3, USART_CR3_EIE)`。
+3. 摇杆死区判 `±5`、拨档阈值 594/1395、按键阈值 992，都在 CRSF 原始值域（172~1811）上，
+   与 `ELRS_t` 注释暗示的语义不一致；死区实际几乎不起作用。
+4. `Elrs` 是 `volatile` 结构体，跨任务/中断读写没有临界区保护，多字节成员可能被撕裂。
+
 ## 3. 任务
 
 | 任务 | 栈（字） | 优先级 | 周期 | 作用 |
@@ -134,6 +190,7 @@ if (M2006_GetState(1U, &state) == M2006_OK) {
 | StartTask | 256 | 1 | 一次性 | 创建其余任务后自删 |
 | DebugTask | 512 | 1 | 10 ms | 上电横幅 + 1 s 心跳，验证调度器与 HAL 时基 |
 | MotorTask | 256 | 4 | 1 ms | M2006 收反馈、四模式闭环、0x200/0x1FF 发帧 |
+| RemoteTask | 256 | 4 | 2 ms | 调 `RC_Receive()`，维持 UART7 DMA 接收 |
 
 新增任务见 `AGENTS.md` 第 3 节。`configMAX_PRIORITIES = 8`，可用 0–7。
 
@@ -169,9 +226,9 @@ if (M2006_GetState(1U, &state) == M2006_OK) {
 6. **DMA 缓冲区不能放 DTCM**：当前链接脚本 `.bss` 全在 DTCMRAM，
    而 DMA1/DMA2 访问不到 DTCM。以后加 DMA 时，缓冲区要放到 RAM_D1/RAM_D2
    （在链接脚本里新增段并用 `__attribute__((section(...)))` 指定）。
-7. 五个串口的用途尚未定义，`Doc/` 下还没有遥控器控制手册（本工程暂无遥控接收代码）。
-   按板子接线，ELRS 接在 **UART7（PE7/PE8，420000）**，而 BR 目前没有这颗外设，
-   要做遥控得先在 `.ioc` 里加 UART7 + DMA1_Stream0 循环接收，并注意缓冲区必须放 D2 SRAM。
+7. **遥控已迁入**（`User/Device/Remote/`，UART7 PE7/PE8 @420000 + DMA1_Stream0 循环接收），
+   4 条遗留缺陷见第 2.6 节末尾，均**未修**（按"原样迁移"的约定）。`Doc/BR 遥控器控制手册.md`
+   尚未创建，改动遥控逻辑时需要补。其余四个串口用途仍未定义。
 8. **DJI 发送接口每调用一次就发一整帧**（从 `Code` 原样继承）：`0x200/0x1FF/0x2FF`
    一帧承载 4 个电机，现在给单个电机调一次 `CANx_Send_DJI_Motor()` 就会整帧发出，
    其余 3 个 slot 仍是旧值。8 个电机接同一路 CAN 时会多出数倍总线负载，
