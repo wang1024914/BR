@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "board_config.h"
+#include "m2006.h"
 
 /*
  * 任务定义风格（与 2027Robocon/R1 保持一致，新增任务照此办理）：
@@ -22,6 +23,12 @@ static void StartTask(void *pvParameters);
 #define DEBUG_TASK_PERIOD_MS   10U
 TaskHandle_t debug_task_handle;
 static void DebugTask(void *pvParameters);
+
+#define MOTOR_TASK_STACK       256U
+#define MOTOR_TASK_PRIORITY    4U
+#define MOTOR_TASK_PERIOD_MS   1U
+TaskHandle_t motor_task_handle;
+static void MotorTask(void *pvParameters);
 
 #define DEBUG_HEARTBEAT_DIV    (DEBUG_HEARTBEAT_PERIOD_MS / DEBUG_TASK_PERIOD_MS)
 _Static_assert((DEBUG_HEARTBEAT_DIV > 0U),
@@ -54,6 +61,13 @@ static void StartTask(void *pvParameters)
                       (UBaseType_t)DEBUG_TASK_PRIORITY,
                       &debug_task_handle);
 
+    (void)xTaskCreate(MotorTask,
+                      "MotorTask",
+                      (configSTACK_DEPTH_TYPE)MOTOR_TASK_STACK,
+                      NULL,
+                      (UBaseType_t)MOTOR_TASK_PRIORITY,
+                      &motor_task_handle);
+
     vTaskDelete(NULL);
 }
 
@@ -80,6 +94,20 @@ static void DebugTask(void *pvParameters)
 #endif
 
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(DEBUG_TASK_PERIOD_MS));
+    }
+}
+
+/* 电机任务：固定 1 kHz 收反馈、跑闭环、发 CAN，周期与 PID 参数标定绑定。 */
+static void MotorTask(void *pvParameters)
+{
+    TickType_t last_wake_time = xTaskGetTickCount();
+
+    (void)pvParameters;
+
+    for (;;)
+    {
+        M2006_Update();
+        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(MOTOR_TASK_PERIOD_MS));
     }
 }
 

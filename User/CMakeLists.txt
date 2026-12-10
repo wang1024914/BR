@@ -11,6 +11,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 
     Device/Motor/dji_motor.c
     Device/Motor/dm_motor.c
+    Device/Motor/m2006.c
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE

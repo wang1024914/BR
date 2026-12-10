@@ -14,19 +14,7 @@
         .angle_pid  = &(angle),                   \
     }
 
-/*---------------------------------------------------------------定义三种电机对象---------------------------------------------------------------*/
-M2006 motor_2006 =
-{
-    .ID1 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 1U, motor_2006_speed.ID1, motor_2006_angle.ID1),
-    .ID2 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 2U, motor_2006_speed.ID2, motor_2006_angle.ID2),
-    .ID3 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 3U, motor_2006_speed.ID3, motor_2006_angle.ID3),
-    .ID4 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 4U, motor_2006_speed.ID4, motor_2006_angle.ID4),
-    .ID5 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 5U, motor_2006_speed.ID5, motor_2006_angle.ID5),
-    .ID6 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 6U, motor_2006_speed.ID6, motor_2006_angle.ID6),
-    .ID7 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 7U, motor_2006_speed.ID7, motor_2006_angle.ID7),
-    .ID8 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 8U, motor_2006_speed.ID8, motor_2006_angle.ID8),
-};
-
+/*---------------------------------------------------------------定义两种电机对象---------------------------------------------------------------*/
 M3508 motor_3508 =
 {
     .ID1 = DJI_MOTOR_INIT(DJI_MOTOR_M3508, 1U, motor_3508_speed.ID1, motor_3508_angle.ID1),
@@ -73,7 +61,7 @@ static DJI_CAN_Data_t can3_motor_data;                          //CAN3发送缓�
 /*-----------------------------------------------------根据电机型号和ID选择CAN报文参数-----------------------------------------------------*/
 static void DJI_Motor_Get_Protocol(const DJI_Motor_t *motor, DJI_Motor_Protocol_t *protocol)
 {
-    if ((motor->motor_type == DJI_MOTOR_M2006) || (motor->motor_type == DJI_MOTOR_M3508))
+    if (motor->motor_type == DJI_MOTOR_M3508)
     {
         protocol->feedback_id = 0x200U + motor->motor_id;
 
@@ -88,7 +76,7 @@ static void DJI_Motor_Get_Protocol(const DJI_Motor_t *motor, DJI_Motor_Protocol_
             protocol->send_slot = motor->motor_id - 5U;
         }
 
-        protocol->output_max = (motor->motor_type == DJI_MOTOR_M2006) ? M2006_OUTPUT_MAX : M3508_OUTPUT_MAX;
+        protocol->output_max = M3508_OUTPUT_MAX;
     }
     else
     {
@@ -240,17 +228,7 @@ static void DJI_Motor_Feedback_Update(DJI_Motor_t *motor, const uint8_t receive_
     motor->ecd     = ((uint16_t)receive_data[0] << 8) | receive_data[1];
     motor->speed   = (int16_t)(((uint16_t)receive_data[2] << 8) | receive_data[3]);
     motor->current = (int16_t)(((uint16_t)receive_data[4] << 8) | receive_data[5]);
-
-    if (motor->motor_type == DJI_MOTOR_M2006)
-    {
-        motor->temperature = 0U;
-        motor->error_code  = receive_data[7];
-    }
-    else
-    {
-        motor->temperature = receive_data[6];
-        motor->error_code  = 0U;
-    }
+    motor->temperature = receive_data[6];
 
     DJI_Motor_Total_Angle_Update(motor);
 }

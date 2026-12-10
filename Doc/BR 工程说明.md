@@ -12,7 +12,7 @@
 | FDCAN 内核时钟 | **HSE 24 MHz**（不经 PLL，`RCC_FDCANCLKSOURCE_HSE`） |
 | HAL 时基 | TIM7 |
 | RTOS 时基 | SysTick（1000 Hz） |
-| 内存布局 | `.data/.bss` 全在 DTCMRAM（128 KB），当前占用 **70,384 B / 53.7%**；RAM_D1 320 KB、RAM_D2 32 KB 仍全空 |
+| 内存布局 | `.data/.bss` 全在 DTCMRAM（128 KB），当前占用 **73,512 B / 56.1%**；RAM_D1 320 KB、RAM_D2 32 KB 仍全空 |
 
 ## 2. 外设与引脚
 
@@ -38,7 +38,7 @@
 ```
 Control  上层控制        （尚未实现）
    ↓
-Device/Motor   dji_motor.c  dm_motor.c
+Device/Motor   dji_motor.c  dm_motor.c  m2006.c
    ↓
 BSP/bsp_can.c  逻辑总线 BSP_CAN_BUS_1/2/3 -> hfdcan1/2/3
    ↓
@@ -48,10 +48,11 @@ Core/Src/fdcan.c  HAL
 | 文件 | 作用 |
 |---|---|
 | `User/BSP/bsp_can.c/h` | CAN 总线封装：长度↔DLC、发送、**每路最多 6 个接收回调**、中断内读空 FIFO0 并分发 |
-| `User/Device/Motor/dji_motor.c/h` | M2006/M3508/GM6020：0x200 / 0x1FF / 0x2FF 三帧发送、0x201~0x20B 反馈映射、速度环与位置串级环 |
+| `User/Device/Motor/dji_motor.c/h` | M3508/GM6020：0x200 / 0x1FF / 0x2FF 三帧发送、0x201~0x20B 反馈映射、速度环与位置串级环 |
 | `User/Device/Motor/dm_motor.c/h` | 达妙：MIT / 位置速度 / 位置速度电流三种模式、寄存器读写、启停/保存/清错 |
-| `User/Alogorithm/pid.c/h` | 与 `Code` 同一套 PID，PID 参数统一在 `PID_User_Init()` 里初始化 |
-| `User/Config/Motor_config.h` | 三种大疆电机的输出量程（原来定义在 `dji_motor.h`，为去掉 `pid.c → dji_motor.h` 的反向依赖而拆出） |
+| `User/Device/Motor/m2006.c/h` | M2006/C610：0x200 / 0x1FF 批量发送、0x201~0x208 环形队列接收、电流/速度/位置/角度四模式、反馈超时保护、多圈与回零 |
+| `User/Alogorithm/pid.c/h` | 与 `Code` 同一套 PID，M3508/GM6020 参数在 `PID_User_Init()` 里初始化 |
+| `User/Config/Motor_config.h` | 大疆电机输出量程 + M2006 机械参数、总线/电机表、1 kHz PID 参数 |
 
 初始化调用顺序（`Core/Src/main.c` 的 `USER CODE 2`）：
 
@@ -59,6 +60,7 @@ Core/Src/fdcan.c  HAL
 PID_User_Init();          /* 先给 PID 参数 */
 DJI_Motor_Init();         /* 注册 DJI 反馈解析 */
 DM_Motor_Init();          /* 注册 DM 反馈解析 */
+(void)M2006_Init();       /* 注册 M2006 反馈队列，按 Motor_config.h 建电机表 */
 BSP_CAN_Start(BSP_CAN_BUS_1/2/3);   /* 最后启动总线与接收中断 */
 ```
 
@@ -69,10 +71,26 @@ motor_3508.ID1.target_speed = 500;
 CAN1_Send_DJI_Motor(&motor_3508.ID1, SPEED_CONTROL);
 ```
 
+M2006 用单位接口，先使能再下发目标（`MotorTask` 会 1 kHz 自动跑闭环并发帧）：
+
+```c
+(void)M2006_SetEnabled(1U, true);
+(void)M2006_SetAngleRad(1U, 0.0f);      /* 角度模式，rad */
+(void)M2006_SetPositionRev(1U, 0.5f);   /* 位置模式，输出轴 rev */
+(void)M2006_SetLinearMm(1U, 50.0f);     /* 位置模式，mm；需先配置 M2006_MM_PER_OUTPUT_REV */
+(void)M2006_SetSpeedRadS(1U, 10.0f);    /* 速度模式，rad/s */
+(void)M2006_SetCurrentA(1U, 2.0f);      /* 电流模式，A */
+
+M2006_State_t state;
+if (M2006_GetState(1U, &state) == M2006_OK) {
+    /* state.online / position_rev / angle_rad / speed_rad_s / current_a ... */
+}
+```
+
 **注意**：`CAN1/2/3_Send_DJI_Motor()` 需要周期调用（建议 1 ms）；反馈
 （`ecd`/`speed`/`current`/`temperature`）在 CAN 中断里自动更新。
-目前 `User/Application/freertos_start.c` 里还没有 `MotorTxTask`，所以上电后
-**不会自动发帧**——接控制层时按 `AGENTS.md` 的模板加一个 1 ms 的任务即可。
+目前 `User/Application/freertos_start.c` 里的 `MotorTask` 只驱动 M2006，
+**DJI 电机上电后不会自动发帧**——接控制层时按 `AGENTS.md` 的模板补发帧任务。
 
 ## 3. 任务
 
@@ -80,6 +98,7 @@ CAN1_Send_DJI_Motor(&motor_3508.ID1, SPEED_CONTROL);
 |---|---|---|---|---|
 | StartTask | 256 | 1 | 一次性 | 创建其余任务后自删 |
 | DebugTask | 512 | 1 | 10 ms | 上电横幅 + 1 s 心跳，验证调度器与 HAL 时基 |
+| MotorTask | 256 | 4 | 1 ms | M2006 收反馈、四模式闭环、0x200/0x1FF 发帧 |
 
 新增任务见 `AGENTS.md` 第 3 节。`configMAX_PRIORITIES = 8`，可用 0–7。
 
@@ -88,7 +107,7 @@ CAN1_Send_DJI_Motor(&motor_3508.ID1, SPEED_CONTROL);
 | 参数 | 值 | 说明 |
 |---|---|---|
 | `configTICK_RATE_HZ` | 1000 | 1 ms 一个 tick |
-| `configTOTAL_HEAP_SIZE` | **64 KB** | 任务栈/TCB/队列/定时器全部来自 heap_4；当前 2 个任务约占 5.5 KB。堆是 DTCM 里的静态数组，不要无脑加大 |
+| `configTOTAL_HEAP_SIZE` | **64 KB** | 任务栈/TCB/队列/定时器全部来自 heap_4；当前 3 个任务约占 6.5 KB。堆是 DTCM 里的静态数组，不要无脑加大 |
 | `configMAX_PRIORITIES` | 8 | 与 R1 对齐，便于代码互搬 |
 | `configCHECK_FOR_STACK_OVERFLOW` | 2 | 溢出时停在 `vApplicationStackOverflowHook` 的 `__BKPT` |
 | `configUSE_MALLOC_FAILED_HOOK` | 1 | 堆不够时停在 `vApplicationMallocFailedHook` |
@@ -120,6 +139,11 @@ CAN1_Send_DJI_Motor(&motor_3508.ID1, SPEED_CONTROL);
    一帧承载 4 个电机，现在给单个电机调一次 `CANx_Send_DJI_Motor()` 就会整帧发出，
    其余 3 个 slot 仍是旧值。8 个电机接同一路 CAN 时会多出数倍总线负载，
    接控制层前建议改成“先填满 4 个 slot，再由一个任务统一发帧”。
+   M2006 已换成独立驱动（`m2006.c`），由 `MotorTask` 1 kHz 统一组帧，不再有这个问题。
+9. **M2006 驱动独占 0x200/0x1FF 控制帧**：`m2006.c` 每个周期整帧下发 4 个 slot。
+   同一路 CAN 上如果还有 M3508 通过 `dji_motor.c` 发 `0x200/0x1FF`，两套驱动的
+   整帧会互相覆盖。要么把 M3508 放到另一路 CAN，要么只保留一个 `0x200` 帧的
+   owner（把两种电机合并到同一个发送函数里）。
 
 ## 6. 自测工程（`Test/`）
 

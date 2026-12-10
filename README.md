@@ -92,6 +92,7 @@ BR/
 |---|---|
 | 串口波特率、CAN 位时序、引脚 | `BR.ioc`，用 STM32CubeMX 重新生成 |
 | 调试串口、心跳周期 | `User/Config/board_config.h` |
+| M2006 总线/ID/方向/限幅/PID | `User/Config/Motor_config.h` |
 | 任务栈/优先级/周期 | `User/Application/freertos_start.c` 顶部宏 |
 | 内核堆大小、Tick 频率、中断优先级上限 | `User/Config/FreeRTOSConfig.h` |
 | 新增源文件/包含路径 | `User/CMakeLists.txt` |

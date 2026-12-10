@@ -27,6 +27,7 @@
 #include "bsp_can.h"
 #include "dji_motor.h"
 #include "dm_motor.h"
+#include "m2006.h"
 #include "pid.h"
 
 #ifdef BR_START_FREERTOS
@@ -112,6 +113,7 @@ int main(void)
   PID_User_Init();
   DJI_Motor_Init();
   DM_Motor_Init();
+  (void)M2006_Init();
 
   (void)BSP_CAN_Start(BSP_CAN_BUS_1);
   (void)BSP_CAN_Start(BSP_CAN_BUS_2);

@@ -1,8 +1,6 @@
 #include "pid.h"
 #include "Motor_config.h"
 
-M2006_PID_t motor_2006_speed;                               //M2006速度环PID
-M2006_PID_t motor_2006_angle;                               //M2006位置环PID
 M3508_PID_t motor_3508_speed;                               //M3508速度环PID
 M3508_PID_t motor_3508_angle;                               //M3508位置环PID
 M6020_PID_t motor_6020_speed;                               //GM6020速度环PID
