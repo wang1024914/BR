@@ -12,6 +12,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Device/Motor/dji_motor.c
     Device/Motor/dm_motor.c
     Device/Motor/m2006.c
+    Device/Motor/rs02_motor.c
 
     Device/Remote/remote_control.c
     Device/Remote/remote_revice.c

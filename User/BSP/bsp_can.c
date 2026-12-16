@@ -1,6 +1,21 @@
 #include "bsp_can.h"
 /*同一路CAN可能同时连接DJI、DM等设备，因此每路CAN保存多个上层接收回调*/
 static BSP_CAN_RxCallback_t can_rx_callbacks[BSP_CAN_BUS_COUNT][BSP_CAN_RX_CALLBACK_MAX];
+static BSP_CAN_RxCallback_t ext_rx[BSP_CAN_BUS_COUNT];
+
+BSP_CAN_Status_e BSP_CAN_RegisterExtRxCallback(BSP_CAN_Bus_e can_bus, BSP_CAN_RxCallback_t callback)
+{
+    if ((unsigned)can_bus >= BSP_CAN_BUS_COUNT || callback == NULL)
+    {
+        return BSP_CAN_INVALID_ARGUMENT;
+    }
+    if (ext_rx[can_bus] != NULL && ext_rx[can_bus] != callback)
+    {
+        return BSP_CAN_BUSY;
+    }
+    ext_rx[can_bus] = callback;
+    return BSP_CAN_OK;
+}
 
 /*----------------------------------------------------------逻辑CAN编号映射HAL句柄----------------------------------------------------------*/
 static FDCAN_HandleTypeDef *BSP_CAN_Get_Handle(BSP_CAN_Bus_e can_bus)
@@ -117,10 +132,10 @@ BSP_CAN_Status_e BSP_CAN_Start(BSP_CAN_Bus_e can_bus)
         return BSP_CAN_INVALID_ARGUMENT;
     }
 
-    /*未命中专用过滤器的标准帧进入FIFO0，扩展帧和远程帧直接丢弃*/
+    /*未命中专用过滤器的标准帧进入FIFO0，按回调注册情况接收扩展帧，拒收远程帧*/
     if (HAL_FDCAN_ConfigGlobalFilter(hfdcan,
                                      FDCAN_ACCEPT_IN_RX_FIFO0,
-                                     FDCAN_REJECT,
+                                     ext_rx[can_bus] ? FDCAN_ACCEPT_IN_RX_FIFO0 : FDCAN_REJECT,
                                      FDCAN_REJECT_REMOTE,
                                      FDCAN_REJECT_REMOTE) != HAL_OK)
     {
@@ -142,13 +157,13 @@ BSP_CAN_Status_e BSP_CAN_Start(BSP_CAN_Bus_e can_bus)
 }
 
 /*---------------------------------------------------------------发送CAN报文---------------------------------------------------------------*/
-BSP_CAN_Status_e BSP_CAN_Send(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t *send_message)
+static BSP_CAN_Status_e SendFrame(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t *send_message, uint32_t id_type)
 {
     FDCAN_HandleTypeDef *hfdcan;
     FDCAN_TxHeaderTypeDef can_tx_message = {0};
 
     if ((send_message == NULL) ||
-        (send_message->id > BSP_CAN_STANDARD_ID_MAX) ||
+        (send_message->id > (id_type == FDCAN_STANDARD_ID ? BSP_CAN_STANDARD_ID_MAX : 0x1FFFFFFFU)) ||
         (send_message->length > 8U))
     {
         return BSP_CAN_INVALID_ARGUMENT;
@@ -167,7 +182,7 @@ BSP_CAN_Status_e BSP_CAN_Send(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t *send
     }
 
     can_tx_message.Identifier          = send_message->id;
-    can_tx_message.IdType              = FDCAN_STANDARD_ID;
+    can_tx_message.IdType              = id_type;
     can_tx_message.TxFrameType         = FDCAN_DATA_FRAME;
     can_tx_message.DataLength          = BSP_CAN_Length_To_DLC(send_message->length);
     can_tx_message.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
@@ -182,6 +197,16 @@ BSP_CAN_Status_e BSP_CAN_Send(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t *send
     }
 
     return BSP_CAN_OK;
+}
+
+BSP_CAN_Status_e BSP_CAN_Send(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t *message)
+{
+    return SendFrame(can_bus, message, FDCAN_STANDARD_ID);
+}
+
+BSP_CAN_Status_e BSP_CAN_SendExt(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t *message)
+{
+    return SendFrame(can_bus, message, FDCAN_EXTENDED_ID);
 }
 
 /*-------------------------------------------------------------注册CAN接收回调-------------------------------------------------------------*/
@@ -266,6 +291,15 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
 
         receive_message.id     = can_rx_message.Identifier;
         receive_message.length = BSP_CAN_DLC_To_Length(can_rx_message.DataLength);
+
+        if (can_rx_message.IdType == FDCAN_EXTENDED_ID)
+        {
+            if (ext_rx[can_bus] != NULL)
+            {
+                ext_rx[can_bus](can_bus, &receive_message);
+            }
+            continue;
+        }
 
         /*依次通知当前CAN总线上注册的设备驱动，由各驱动根据报文ID决定是否解析*/
         for (callback_index = 0U; callback_index < BSP_CAN_RX_CALLBACK_MAX; callback_index++)

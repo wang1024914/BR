@@ -30,7 +30,7 @@ typedef enum
 /*---------------------------------------------------------------通用CAN报文---------------------------------------------------------------*/
 typedef struct
 {
-    uint32_t id;                       //标准帧标识符，范围0x000~0x7FF
+    uint32_t id;                       //标准帧 11 位或扩展帧 29 位，由收发接口区分
     uint8_t length;                    //有效数据长度，范围0~8字节
     uint8_t data[8];                   //CAN报文数据
 } BSP_CAN_Frame_t;
@@ -42,5 +42,9 @@ typedef void (*BSP_CAN_RxCallback_t)(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_
 BSP_CAN_Status_e BSP_CAN_Start(BSP_CAN_Bus_e can_bus);
 BSP_CAN_Status_e BSP_CAN_Send(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t *send_message);
 BSP_CAN_Status_e BSP_CAN_RegisterRxCallback(BSP_CAN_Bus_e can_bus, BSP_CAN_RxCallback_t rx_callback);
+
+/* 每路总线在 Start 前注册一个扩展帧回调，未注册的总线仍拒收扩展帧。 */
+BSP_CAN_Status_e BSP_CAN_RegisterExtRxCallback(BSP_CAN_Bus_e can_bus, BSP_CAN_RxCallback_t callback);
+BSP_CAN_Status_e BSP_CAN_SendExt(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t *message);
 
 #endif

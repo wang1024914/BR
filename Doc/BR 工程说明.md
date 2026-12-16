@@ -276,3 +276,7 @@ cmake --build build/Debug-Test --target br_fdcan_bringup
 | CubeMX 固件包 | FW_H7 V1.12.1 | FW_H7 V1.13.1 |
 
 两边的 `User/` 目录结构、config 写法、任务写法完全一致，源文件可以互搬。
+
+## PowerDebugger 烧录
+
+创芯工坊 PowerDebugger Wireless TX 可通过 CMSIS-DAP v2 和 SWD 烧录；连接、构建、Linux 权限、OpenOCD 命令及故障排查见 [README 的烧录章节](../README.md#使用-powerdebugger-烧录)。

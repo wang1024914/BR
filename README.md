@@ -29,7 +29,21 @@ cmake --build build/Debug-NoRTOS
 此时不编译内核、不链接 FreeRTOS，`main()` 停在 `while (1)`，SysTick 与
 Cortex-M 异常交由 `Core/Src/stm32h7xx_it.c` 的默认实现处理。
 
-## 烧录
+## 使用 PowerDebugger 烧录
+
+本工程实测使用创芯工坊 **PowerDebugger Wireless TX**，通过 CMSIS-DAP v2、SWD
+和 OpenOCD 烧录 STM32H723。接好并配对无线接收端，给目标板供电，确认 SWDIO、
+SWCLK、GND 和目标电压参考线连接正确。烧录会覆盖目标板中相应的 Flash 内容。
+
+在本工程目录下编译：
+
+```bash
+cmake --preset Debug
+cmake --build --preset Debug
+```
+
+测试工程如果是复制出来的，原 `build/Debug` 缓存可能仍指向 BR 主工程；应使用
+新的构建目录，不要直接使用复制来的 ELF。以下烧录路径对应上面的构建命令：
 
 ```bash
 openocd -f interface/cmsis-dap.cfg \
@@ -39,7 +53,19 @@ openocd -f interface/cmsis-dap.cfg \
         -c "program build/Debug/BR.elf verify reset exit"
 ```
 
-VS Code 用户可以直接按 `Ctrl+Shift+B`（默认构建任务），或运行 `DAPLink: Flash` 任务。
+输出 `Programming Finished`、`Verified OK` 和 `Resetting Target` 表示写入、
+校验及复位完成；功能仍需上板验证。VS Code 的 `DAPLink: Flash` 任务使用
+`build/Debug/BR.elf`，运行前确认该路径是当前工程实际构建的固件。
+
+### Linux 连接排查
+
+- `lsusb` 可查看设备；本次无线发射端显示 `303a:40ff ICWorkshop PowerDebugger Wireless TX`。
+- 若 OpenOCD 报找不到 CMSIS-DAP，可用 `openocd -d3 ...` 查看是否有该设备的
+  `Access denied`。可先用 `lsusb` 查总线和设备号，例如 Bus 003、Device 002，
+  再在终端执行 `sudo setfacl -m u:$USER:rw /dev/bus/usb/003/002`；路径按实际
+  编号替换。该临时权限可能在重新插拔后失效，长期使用可配置对应的 udev 规则。
+- 如果已识别 CMSIS-DAP，但报 `cannot read IDR`，先检查目标板供电、无线配对和
+  SWD 接线；必要时降低 `adapter speed` 重试。
 
 ## 自测工程（`Test/`）
 
