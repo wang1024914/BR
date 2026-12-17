@@ -22,3 +22,6 @@ cmake-build-*/
 # OS
 .DS_Store
 Thumbs.db
+
+# Build tool backups
+.dsh-stm32/
