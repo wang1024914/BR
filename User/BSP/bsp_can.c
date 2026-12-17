@@ -29,66 +29,14 @@ static FDCAN_HandleTypeDef *BSP_CAN_Get_Handle(BSP_CAN_Bus_e can_bus)
     return NULL;
 }
 
-/*----------------------------------------------------------配置1Mbps经典帧的FDCAN参数----------------------------------------------------------*/
-static void BSP_CAN_Config(FDCAN_HandleTypeDef *hfdcan)
-{
-    hfdcan->Init.FrameFormat = FDCAN_FRAME_CLASSIC;
-    hfdcan->Init.Mode = FDCAN_MODE_NORMAL;
-    hfdcan->Init.AutoRetransmission = ENABLE;
-    hfdcan->Init.TransmitPause = DISABLE;
-    hfdcan->Init.ProtocolException = DISABLE;
-
-    // 内核时钟选HSE=25MHz，5分频后TQ=200ns，1+3+1个TQ=1us，波特率1Mbps
-    hfdcan->Init.NominalPrescaler = 5;
-    hfdcan->Init.NominalSyncJumpWidth = 1;
-    hfdcan->Init.NominalTimeSeg1 = 3;
-    hfdcan->Init.NominalTimeSeg2 = 1;
-    hfdcan->Init.DataPrescaler = 5;
-    hfdcan->Init.DataSyncJumpWidth = 1;
-    hfdcan->Init.DataTimeSeg1 = 3;
-    hfdcan->Init.DataTimeSeg2 = 1;
-
-    hfdcan->Init.MessageRAMOffset = 0;
-    hfdcan->Init.StdFiltersNbr = 0;
-    hfdcan->Init.ExtFiltersNbr = 0;
-    hfdcan->Init.RxFifo0ElmtsNbr = 16;
-    hfdcan->Init.RxFifo0ElmtSize = FDCAN_DATA_BYTES_8;
-    hfdcan->Init.RxFifo1ElmtsNbr = 0;
-    hfdcan->Init.RxFifo1ElmtSize = FDCAN_DATA_BYTES_8;
-    hfdcan->Init.RxBuffersNbr = 0;
-    hfdcan->Init.RxBufferSize = FDCAN_DATA_BYTES_8;
-    hfdcan->Init.TxEventsNbr = 0;
-    hfdcan->Init.TxBuffersNbr = 0;
-    hfdcan->Init.TxFifoQueueElmtsNbr = 32;
-    hfdcan->Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
-    hfdcan->Init.TxElmtSize = FDCAN_DATA_BYTES_8;
-}
-
 /*---------------------------------------------------------------启动CAN总线---------------------------------------------------------------*/
 BSP_CAN_Status_e BSP_CAN_Start(BSP_CAN_Bus_e can_bus)
 {
     FDCAN_HandleTypeDef *hfdcan = BSP_CAN_Get_Handle(can_bus);
-    RCC_PeriphCLKInitTypeDef fdcan_clock = {0};
 
     if (hfdcan == NULL)
     {
         return BSP_CAN_INVALID_ARGUMENT;
-    }
-
-    // FDCAN 内核时钟取自HSE=25MHz，CubeMX 生成代码尚未反映 .ioc 里的时钟选择，这里手动切一次
-    fdcan_clock.PeriphClockSelection = RCC_PERIPHCLK_FDCAN;
-    fdcan_clock.FdcanClockSelection = RCC_FDCANCLKSOURCE_HSE;
-    if (HAL_RCCEx_PeriphCLKConfig(&fdcan_clock) != HAL_OK)
-    {
-        return BSP_CAN_ERROR;
-    }
-
-    // 生成代码里的位时和FIFO深度是旧 .ioc 的值，按新配置重新初始化一遍
-    (void)HAL_FDCAN_DeInit(hfdcan);
-    BSP_CAN_Config(hfdcan);
-    if (HAL_FDCAN_Init(hfdcan) != HAL_OK)
-    {
-        return BSP_CAN_ERROR;
     }
 
     /*未命中专用过滤器的标准帧进入FIFO0，扩展帧和远程帧直接丢弃*/

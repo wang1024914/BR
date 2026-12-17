@@ -45,10 +45,6 @@ static void RC_Start_RX(void)
 /*------------------------------------------------------------------初始化----------------------------------------------------------------*/
 void RC_Init(void)
 {
-    // 生成代码里的UART7波特率是旧 .ioc 的115200，先按420000重配一遍
-    huart7.Init.BaudRate = 420000U;
-    (void)HAL_UART_Init(&huart7);
-
     HAL_NVIC_SetPriority(UART7_IRQn, 5, 0);
     HAL_NVIC_EnableIRQ(UART7_IRQn);
 
