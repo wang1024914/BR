@@ -38,15 +38,15 @@ static void BSP_CAN_Config(FDCAN_HandleTypeDef *hfdcan)
     hfdcan->Init.TransmitPause = DISABLE;
     hfdcan->Init.ProtocolException = DISABLE;
 
-    // 内核时钟选PLL1Q=275MHz，25分频后TQ=90.9ns，1+8+2个TQ=1us，波特率1Mbps
-    hfdcan->Init.NominalPrescaler = 25;
+    // 内核时钟选HSE=25MHz，5分频后TQ=200ns，1+3+1个TQ=1us，波特率1Mbps
+    hfdcan->Init.NominalPrescaler = 5;
     hfdcan->Init.NominalSyncJumpWidth = 1;
-    hfdcan->Init.NominalTimeSeg1 = 8;
-    hfdcan->Init.NominalTimeSeg2 = 2;
-    hfdcan->Init.DataPrescaler = 25;
+    hfdcan->Init.NominalTimeSeg1 = 3;
+    hfdcan->Init.NominalTimeSeg2 = 1;
+    hfdcan->Init.DataPrescaler = 5;
     hfdcan->Init.DataSyncJumpWidth = 1;
-    hfdcan->Init.DataTimeSeg1 = 8;
-    hfdcan->Init.DataTimeSeg2 = 2;
+    hfdcan->Init.DataTimeSeg1 = 3;
+    hfdcan->Init.DataTimeSeg2 = 1;
 
     hfdcan->Init.MessageRAMOffset = 0;
     hfdcan->Init.StdFiltersNbr = 0;
@@ -75,9 +75,9 @@ BSP_CAN_Status_e BSP_CAN_Start(BSP_CAN_Bus_e can_bus)
         return BSP_CAN_INVALID_ARGUMENT;
     }
 
-    // FDCAN 内核时钟取自 PLL1Q，CubeMX 生成代码尚未反映 .ioc 里的时钟选择，这里手动切一次
+    // FDCAN 内核时钟取自HSE=25MHz，CubeMX 生成代码尚未反映 .ioc 里的时钟选择，这里手动切一次
     fdcan_clock.PeriphClockSelection = RCC_PERIPHCLK_FDCAN;
-    fdcan_clock.FdcanClockSelection = RCC_FDCANCLKSOURCE_PLL;
+    fdcan_clock.FdcanClockSelection = RCC_FDCANCLKSOURCE_HSE;
     if (HAL_RCCEx_PeriphCLKConfig(&fdcan_clock) != HAL_OK)
     {
         return BSP_CAN_ERROR;

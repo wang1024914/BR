@@ -1,7 +1,7 @@
 #include "remote_revice.h"
 #include "main.h"
 
-extern UART_HandleTypeDef huart3;
+extern UART_HandleTypeDef huart7;
 
 #define CRSF_ADDRESS                     0xC8U                  //CRSF地址
 #define CRSF_LEN_RC_CHANNELS             0x18U                  //RC通道数据长度
@@ -26,13 +26,13 @@ static void RC_Reset_Crsf_Parser(void)
 /*-----------------------------------------------------启动单字节中断接收，出错后重新挂载------------------------------------------------*/
 static void RC_Start_RX(void)
 {
-    __HAL_UART_CLEAR_PEFLAG(&huart3);
-    __HAL_UART_CLEAR_FEFLAG(&huart3);
-    __HAL_UART_CLEAR_NEFLAG(&huart3);
-    __HAL_UART_CLEAR_OREFLAG(&huart3);
-    __HAL_UART_CLEAR_IDLEFLAG(&huart3);
+    __HAL_UART_CLEAR_PEFLAG(&huart7);
+    __HAL_UART_CLEAR_FEFLAG(&huart7);
+    __HAL_UART_CLEAR_NEFLAG(&huart7);
+    __HAL_UART_CLEAR_OREFLAG(&huart7);
+    __HAL_UART_CLEAR_IDLEFLAG(&huart7);
 
-    if (HAL_UART_Receive_IT(&huart3, &rx_byte, 1U) == HAL_OK)
+    if (HAL_UART_Receive_IT(&huart7, &rx_byte, 1U) == HAL_OK)
     {
         rc_rx_started = 1U;
     }
@@ -45,12 +45,12 @@ static void RC_Start_RX(void)
 /*------------------------------------------------------------------初始化----------------------------------------------------------------*/
 void RC_Init(void)
 {
-    // 生成代码里的USART3波特率是旧 .ioc 的115200，先按420000重配一遍
-    huart3.Init.BaudRate = 420000U;
-    (void)HAL_UART_Init(&huart3);
+    // 生成代码里的UART7波特率是旧 .ioc 的115200，先按420000重配一遍
+    huart7.Init.BaudRate = 420000U;
+    (void)HAL_UART_Init(&huart7);
 
-    HAL_NVIC_SetPriority(USART3_IRQn, 5, 0);
-    HAL_NVIC_EnableIRQ(USART3_IRQn);
+    HAL_NVIC_SetPriority(UART7_IRQn, 5, 0);
+    HAL_NVIC_EnableIRQ(UART7_IRQn);
 
     rc_rx_started = 0U;
     RC_Reset_Crsf_Parser();
@@ -180,15 +180,15 @@ static void RC_Process_RxByte(uint8_t byte)
     }
 }
 
-/*------------------------------------------------------------------串口中断----------------------------------------------------------------*/
-void USART3_IRQHandler(void)
+/*-----------------------------------------------------------------UART7中断----------------------------------------------------------------*/
+void UART7_IRQHandler(void)
 {
-    HAL_UART_IRQHandler(&huart3);
+    HAL_UART_IRQHandler(&huart7);
 }
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
-    if (huart->Instance != USART3)
+    if (huart->Instance != UART7)
     {
         return;
     }
@@ -203,7 +203,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
-    if (huart->Instance != USART3)
+    if (huart->Instance != UART7)
     {
         return;
     }
