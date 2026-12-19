@@ -2,13 +2,13 @@
 #include "main.h"
 #include "FreeRTOS.h"
 #include "task.h"
-#include <stdio.h>
 #include "bsp_can.h"
 #include "board_config.h"
 #include "pid.h"
 #include "dji_motor.h"
 #include "remote_revice.h"
 #include "chassis_control.h"
+#include "vofa.h"
 
 #define START_TASK_STACK       256U
 #define START_TASK_PRIORITY    1U
@@ -27,13 +27,11 @@ static void RemoteTask(void *pvParameters);
 TaskHandle_t chassis_task_handle;
 static void ChassisTask(void *pvParameters);
 
-#define DEBUG_TASK_STACK       512U
-#define DEBUG_TASK_PRIORITY    1U
-#define DEBUG_TASK_PERIOD_MS   200U
-TaskHandle_t debug_task_handle;
-static void DebugTask(void *pvParameters);
-
-extern UART_HandleTypeDef huart1;
+#define VOFA_TASK_STACK        512U
+#define VOFA_TASK_PRIORITY     1U
+#define VOFA_TASK_PERIOD_MS    20U
+TaskHandle_t vofa_task_handle;
+static void VofaTask(void *pvParameters);
 
 void freertos_start(void)
 {
@@ -55,6 +53,7 @@ static void StartTask(void *pvParameters)
     (void)BSP_CAN_Start(chassis_config.can_bus);
     DJI_Motor_Init();
     PID_User_Init();
+    Vofa_Init(VOFA_MODE_JUSTFLOAT);
 
     (void)xTaskCreate(RemoteTask,
                       "RemoteTask",
@@ -70,12 +69,12 @@ static void StartTask(void *pvParameters)
                       (UBaseType_t)CHASSIS_TASK_PRIORITY,
                       &chassis_task_handle);
 
-    (void)xTaskCreate(DebugTask,
-                      "DebugTask",
-                      (configSTACK_DEPTH_TYPE)DEBUG_TASK_STACK,
+    (void)xTaskCreate(VofaTask,
+                      "VofaTask",
+                      (configSTACK_DEPTH_TYPE)VOFA_TASK_STACK,
                       NULL,
-                      (UBaseType_t)DEBUG_TASK_PRIORITY,
-                      &debug_task_handle);
+                      (UBaseType_t)VOFA_TASK_PRIORITY,
+                      &vofa_task_handle);
 
     vTaskDelete(NULL);
 }
@@ -107,34 +106,38 @@ static void ChassisTask(void *pvParameters)
     }
 }
 
-static void DebugTask(void *pvParameters)
+static void VofaTask(void *pvParameters)
 {
     TickType_t last_wake_time = xTaskGetTickCount();
-    char log_buf[128];
-    int log_len;
-    DJI_Motor_t *motor[4];
+    float wave[15];
+    DJI_Motor_t *motor;
 
     (void)pvParameters;
 
     for (;;)
     {
-        for (uint8_t index = 0U; index < 4U; index++)
+        wave[0] = (float)Elrs.left_y;
+        wave[1] = (float)Elrs.right_x;
+        wave[2] = (float)Elrs.left_x;
+
+        for (uint8_t index = 0; index < 4; index++)
         {
-            motor[index] = DJI_Motor_Get_M3508(chassis_config.motor_id[index]);
+            motor = DJI_Motor_Get_M3508(chassis_config.motor_id[index]);
+            if (motor == NULL)
+            {
+                wave[3 + index * 3] = 0.0f;
+                wave[4 + index * 3] = 0.0f;
+                wave[5 + index * 3] = 0.0f;
+            }
+            else
+            {
+                wave[3 + index * 3] = (float)motor->target_speed;
+                wave[4 + index * 3] = (float)motor->speed;
+                wave[5 + index * 3] = (float)motor->current;
+            }
         }
 
-        log_len = snprintf(log_buf, sizeof(log_buf),
-                           "rc y=%d x=%d w=%d | spd %d %d %d %d\r\n",
-                           (int)Elrs.left_y, (int)Elrs.right_x, (int)Elrs.left_x,
-                           motor[0] ? (int)motor[0]->speed : -1,
-                           motor[1] ? (int)motor[1]->speed : -1,
-                           motor[2] ? (int)motor[2]->speed : -1,
-                           motor[3] ? (int)motor[3]->speed : -1);
-        if (log_len > 0)
-        {
-            (void)HAL_UART_Transmit(&huart1, (uint8_t *)log_buf, (uint16_t)log_len, 50U);
-        }
-
-        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(DEBUG_TASK_PERIOD_MS));
+        Vofa_Send(wave, 15);
+        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(VOFA_TASK_PERIOD_MS));
     }
 }

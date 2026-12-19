@@ -7,6 +7,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Control/Chassis/mecanum.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Device/Motor/dji_motor.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Device/Remote/remote_revice.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../vofa+/vofa.c
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
@@ -17,6 +18,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Control/Chassis
     ${CMAKE_CURRENT_SOURCE_DIR}/Device/Motor
     ${CMAKE_CURRENT_SOURCE_DIR}/Device/Remote
+    ${CMAKE_CURRENT_SOURCE_DIR}/../vofa+
 )
 
 target_link_libraries(${CMAKE_PROJECT_NAME} m)
