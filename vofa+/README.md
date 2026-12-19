@@ -1,13 +1,13 @@
 # VOFA+ 调参波形
 
-给 BR 底盘调 PID 用的波形输出，C 实现，固定从 USART1（PB14）发出，115200 波特。接线方式和 TR 一样，可以接 PowerWriter 无线串口，调参时不用把电脑搬到车边。
+给 BR 底盘调 PID 用的波形输出，C++ 实现，对外仍是 C 接口，固定从 USART1（PB14）发出，115200 波特。接线方式和 TR 一样，可以接 PowerWriter 无线串口，调参时不用把电脑搬到车边。
 
 ## 文件
 
 | 文件 | 作用 |
 | --- | --- |
 | `vofa.h` | 对外接口：`Vofa_Init`、`Vofa_Send` |
-| `vofa.c` | JustFloat / FireWater 两种协议，USART1 阻塞发送 |
+| `vofa.cpp` | JustFloat / FireWater 两种协议，USART1 阻塞发送 |
 
 ## 通道顺序
 

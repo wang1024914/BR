@@ -3,6 +3,11 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
 // VOFA+ 数据协议：JustFloat 为二进制帧，FireWater 为逗号分隔文本
 typedef enum
 {
@@ -15,5 +20,9 @@ void Vofa_Init(Vofa_Mode_e mode);
 
 // 发送一组通道，count 最大 16，从 USART1 发出
 void Vofa_Send(const float *channels, uint8_t count);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
