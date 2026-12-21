@@ -13,7 +13,8 @@ cmake-build-*/
 *.su
 
 # IDE / editor
-.vscode/
+.vscode/*
+!.vscode/tasks.json
 .idea/
 *.launch
 *.ioc.bak

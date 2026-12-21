@@ -35,19 +35,6 @@ typedef struct
     float dbuf[3];                  //微分项缓存
 } PID_t;
 
-/*--------------------------------------------------------------M2006电机PID组--------------------------------------------------------------*/
-typedef struct
-{
-    PID_t ID1;
-    PID_t ID2;
-    PID_t ID3;
-    PID_t ID4;
-    PID_t ID5;
-    PID_t ID6;
-    PID_t ID7;
-    PID_t ID8;
-} M2006_PID_t;
-
 /*--------------------------------------------------------------M3508电机PID组--------------------------------------------------------------*/
 typedef struct
 {
@@ -73,8 +60,6 @@ typedef struct
     PID_t ID7;
 } M6020_PID_t;
 
-extern M2006_PID_t motor_2006_speed;
-extern M2006_PID_t motor_2006_angle;
 extern M3508_PID_t motor_3508_speed;
 extern M3508_PID_t motor_3508_angle;
 extern M6020_PID_t motor_6020_speed;

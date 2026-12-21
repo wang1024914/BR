@@ -14,19 +14,7 @@
         .angle_pid  = &(angle),                   \
     }
 
-/*---------------------------------------------------------------定义三种电机对象---------------------------------------------------------------*/
-M2006 motor_2006 =
-{
-    .ID1 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 1U, motor_2006_speed.ID1, motor_2006_angle.ID1),
-    .ID2 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 2U, motor_2006_speed.ID2, motor_2006_angle.ID2),
-    .ID3 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 3U, motor_2006_speed.ID3, motor_2006_angle.ID3),
-    .ID4 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 4U, motor_2006_speed.ID4, motor_2006_angle.ID4),
-    .ID5 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 5U, motor_2006_speed.ID5, motor_2006_angle.ID5),
-    .ID6 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 6U, motor_2006_speed.ID6, motor_2006_angle.ID6),
-    .ID7 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 7U, motor_2006_speed.ID7, motor_2006_angle.ID7),
-    .ID8 = DJI_MOTOR_INIT(DJI_MOTOR_M2006, 8U, motor_2006_speed.ID8, motor_2006_angle.ID8),
-};
-
+/*---------------------------------------------------------------定义两种电机对象---------------------------------------------------------------*/
 M3508 motor_3508 =
 {
     .ID1 = DJI_MOTOR_INIT(DJI_MOTOR_M3508, 1U, motor_3508_speed.ID1, motor_3508_angle.ID1),
@@ -73,7 +61,7 @@ static DJI_CAN_Data_t can3_motor_data;                          //CAN3发送缓�
 /*-----------------------------------------------------根据电机型号和ID选择CAN报文参数-----------------------------------------------------*/
 static void DJI_Motor_Get_Protocol(const DJI_Motor_t *motor, DJI_Motor_Protocol_t *protocol)
 {
-    if ((motor->motor_type == DJI_MOTOR_M2006) || (motor->motor_type == DJI_MOTOR_M3508))
+    if (motor->motor_type == DJI_MOTOR_M3508)
     {
         protocol->feedback_id = 0x200U + motor->motor_id;
 
@@ -88,7 +76,7 @@ static void DJI_Motor_Get_Protocol(const DJI_Motor_t *motor, DJI_Motor_Protocol_
             protocol->send_slot = motor->motor_id - 5U;
         }
 
-        protocol->output_max = (motor->motor_type == DJI_MOTOR_M2006) ? M2006_OUTPUT_MAX : M3508_OUTPUT_MAX;
+        protocol->output_max = M3508_OUTPUT_MAX;
     }
     else
     {
@@ -112,7 +100,7 @@ static void DJI_Motor_Get_Protocol(const DJI_Motor_t *motor, DJI_Motor_Protocol_
 /*--------------------------------------------------------计算速度环或位置速度串级环----------------------------------------------------------*/
 static int16_t DJI_Motor_Control_Calc(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode, float output_max)
 {
-    float output;
+    float output = 0.0f;
 
     if (control_mode == ANGLE_CONTROL)
     {
@@ -123,6 +111,12 @@ static int16_t DJI_Motor_Control_Calc(DJI_Motor_t *motor, DJI_Control_Mode_e con
     else if (control_mode == SPEED_CONTROL)
     {
         output = PID_Calc(motor->speed_pid, (float)motor->target_speed, (float)motor->speed);
+    }
+    else
+    {
+        /* 非法控制模式：输出 0，避免把未初始化的栈值当成电流指令发给电机 */
+        motor->current_out = 0;
+        return motor->current_out;
     }
 
     if (output > output_max)
@@ -158,18 +152,71 @@ static void DJI_CAN_Send_Frame(BSP_CAN_Bus_e can_bus, uint32_t send_id, const in
     (void)BSP_CAN_Send(can_bus, &motor_tx_message);
 }
 
-/*------------------------------------------------------同组电机合并成一帧发送------------------------------------------------------*/
+/*-----------------------------------------------------------通用电机控制发送逻辑-----------------------------------------------------------*/
+static void DJI_CAN_Send_Motor(BSP_CAN_Bus_e can_bus, DJI_CAN_Data_t *can_data, DJI_Motor_t *motor, DJI_Control_Mode_e control_mode)
+{
+    DJI_Motor_Protocol_t protocol;
+    int16_t *send_buffer;
+
+    DJI_Motor_Get_Protocol(motor, &protocol);
+
+    if (protocol.send_id == DJI_SEND_ID_200)
+    {
+        send_buffer = can_data->send_200;
+    }
+    else if (protocol.send_id == DJI_SEND_ID_1FF)
+    {
+        send_buffer = can_data->send_1ff;
+    }
+    else
+    {
+        send_buffer = can_data->send_2ff;
+    }
+
+    send_buffer[protocol.send_slot] = DJI_Motor_Control_Calc(motor, control_mode, protocol.output_max);
+    can_data->feedback_map[protocol.feedback_id - DJI_FEEDBACK_ID_MIN] = motor;
+
+    DJI_CAN_Send_Frame(can_bus, protocol.send_id, send_buffer);
+}
+
+/*---------------------------------------------------------------上层发送接口---------------------------------------------------------------*/
+void CAN1_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode)
+{
+    DJI_CAN_Send_Motor(BSP_CAN_BUS_1, &can1_motor_data, motor, control_mode);
+}
+
+void CAN2_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode)
+{
+    DJI_CAN_Send_Motor(BSP_CAN_BUS_2, &can2_motor_data, motor, control_mode);
+}
+
+void CAN3_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode)
+{
+    DJI_CAN_Send_Motor(BSP_CAN_BUS_3, &can3_motor_data, motor, control_mode);
+}
+
+/*---------------------------------------------------------------按逻辑ID取3508对象---------------------------------------------------------------*/
+DJI_Motor_t *DJI_Motor_Get_M3508(uint8_t motor_id)
+{
+    switch (motor_id)
+    {
+        case 1U: return &motor_3508.ID1;
+        case 2U: return &motor_3508.ID2;
+        case 3U: return &motor_3508.ID3;
+        case 4U: return &motor_3508.ID4;
+        case 5U: return &motor_3508.ID5;
+        case 6U: return &motor_3508.ID6;
+        case 7U: return &motor_3508.ID7;
+        case 8U: return &motor_3508.ID8;
+        default: return NULL;
+    }
+}
+
+/*-----------------------------------------------------------同时控制多台电机-----------------------------------------------------------*/
 void DJI_Motor_Send_Group(BSP_CAN_Bus_e can_bus, DJI_Motor_t *const motors[], uint8_t count, DJI_Control_Mode_e control_mode)
 {
     DJI_CAN_Data_t *can_data;
-    uint8_t send_200 = 0U;
-    uint8_t send_1ff = 0U;
-    uint8_t send_2ff = 0U;
-
-    if (motors == NULL)
-    {
-        return;
-    }
+    uint8_t send_flags = 0U;
 
     if (can_bus == BSP_CAN_BUS_1)
     {
@@ -188,88 +235,57 @@ void DJI_Motor_Send_Group(BSP_CAN_Bus_e can_bus, DJI_Motor_t *const motors[], ui
         return;
     }
 
+    if (motors == NULL)
+    {
+        return;
+    }
+
     for (uint8_t index = 0U; index < count; index++)
     {
+        DJI_Motor_t *motor = motors[index];
         DJI_Motor_Protocol_t protocol;
         int16_t *send_buffer;
 
-        if (motors[index] == NULL)
+        if (motor == NULL)
         {
             continue;
         }
 
-        DJI_Motor_Get_Protocol(motors[index], &protocol);
+        DJI_Motor_Get_Protocol(motor, &protocol);
 
         if (protocol.send_id == DJI_SEND_ID_200)
         {
             send_buffer = can_data->send_200;
-            send_200 = 1U;
+            send_flags |= 0x01U;
         }
         else if (protocol.send_id == DJI_SEND_ID_1FF)
         {
             send_buffer = can_data->send_1ff;
-            send_1ff = 1U;
+            send_flags |= 0x02U;
         }
         else
         {
             send_buffer = can_data->send_2ff;
-            send_2ff = 1U;
+            send_flags |= 0x04U;
         }
 
-        send_buffer[protocol.send_slot] = DJI_Motor_Control_Calc(motors[index], control_mode, protocol.output_max);
-        can_data->feedback_map[protocol.feedback_id - DJI_FEEDBACK_ID_MIN] = motors[index];
+        send_buffer[protocol.send_slot] = DJI_Motor_Control_Calc(motor, control_mode, protocol.output_max);
+        can_data->feedback_map[protocol.feedback_id - DJI_FEEDBACK_ID_MIN] = motor;
     }
 
-    if (send_200 != 0U)
+    if ((send_flags & 0x01U) != 0U)
     {
         DJI_CAN_Send_Frame(can_bus, DJI_SEND_ID_200, can_data->send_200);
     }
-    if (send_1ff != 0U)
+
+    if ((send_flags & 0x02U) != 0U)
     {
         DJI_CAN_Send_Frame(can_bus, DJI_SEND_ID_1FF, can_data->send_1ff);
     }
-    if (send_2ff != 0U)
+
+    if ((send_flags & 0x04U) != 0U)
     {
         DJI_CAN_Send_Frame(can_bus, DJI_SEND_ID_2FF, can_data->send_2ff);
-    }
-}
-
-/*---------------------------------------------------------------上层发送接口---------------------------------------------------------------*/
-void CAN1_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode)
-{
-    DJI_Motor_t *motors[1] = {motor};
-
-    DJI_Motor_Send_Group(BSP_CAN_BUS_1, motors, 1U, control_mode);
-}
-
-void CAN2_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode)
-{
-    DJI_Motor_t *motors[1] = {motor};
-
-    DJI_Motor_Send_Group(BSP_CAN_BUS_2, motors, 1U, control_mode);
-}
-
-void CAN3_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode)
-{
-    DJI_Motor_t *motors[1] = {motor};
-
-    DJI_Motor_Send_Group(BSP_CAN_BUS_3, motors, 1U, control_mode);
-}
-
-/*-----------------------------------------------------按ID取3508对象，0表示未配置-----------------------------------------------------*/
-DJI_Motor_t *DJI_Motor_Get_M3508(uint8_t motor_id)
-{
-    switch (motor_id)
-    {
-        case 1U: return &motor_3508.ID1;
-        case 2U: return &motor_3508.ID2;
-        case 3U: return &motor_3508.ID3;
-        case 4U: return &motor_3508.ID4;
-        case 5U: return &motor_3508.ID5;
-        case 6U: return &motor_3508.ID6;
-        case 7U: return &motor_3508.ID7;
-        case 8U: return &motor_3508.ID8;
-        default: return NULL;
     }
 }
 
@@ -306,17 +322,7 @@ static void DJI_Motor_Feedback_Update(DJI_Motor_t *motor, const uint8_t receive_
     motor->ecd     = ((uint16_t)receive_data[0] << 8) | receive_data[1];
     motor->speed   = (int16_t)(((uint16_t)receive_data[2] << 8) | receive_data[3]);
     motor->current = (int16_t)(((uint16_t)receive_data[4] << 8) | receive_data[5]);
-
-    if (motor->motor_type == DJI_MOTOR_M2006)
-    {
-        motor->temperature = 0U;
-        motor->error_code  = receive_data[7];
-    }
-    else
-    {
-        motor->temperature = receive_data[6];
-        motor->error_code  = 0U;
-    }
+    motor->temperature = receive_data[6];
 
     DJI_Motor_Total_Angle_Update(motor);
 }

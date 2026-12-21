@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include "usart.h"
 
 typedef union
 {
@@ -30,7 +31,6 @@ typedef union
 } ELRS_t;
 
 
-void RC_Init(void);
 void RC_Receive(void);
 
 extern volatile ELRS_t Elrs;

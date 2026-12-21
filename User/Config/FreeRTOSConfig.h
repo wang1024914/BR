@@ -22,13 +22,24 @@
 #define configUSE_TICKLESS_IDLE                 0
 #define configCPU_CLOCK_HZ                      (SystemCoreClock)
 #define configTICK_RATE_HZ                      ((TickType_t)1000)
-#define configMAX_PRIORITIES                    (7)
+#define configMAX_PRIORITIES                    (8)
 #define configMINIMAL_STACK_SIZE                ((uint16_t)128)
 #define configMAX_TASK_NAME_LEN                 (16)
 #define configUSE_16_BIT_TICKS                  0
 #define configIDLE_SHOULD_YIELD                 1
 #define configUSE_TIME_SLICING                  1
 #define configUSE_TASK_NOTIFICATIONS            1
+
+/*-----------------------------------------------------------
+ * 异常入口安装检查（V11 新增，默认 1）
+ *  - 本工程用"间接路由"：Core/Src/stm32h7xx_it.c 里的 SVC_Handler / PendSV_Handler
+ *    只负责转发到 vPortSVCHandler() / xPortPendSVHandler()，向量表里装的是前者。
+ *  - 若保持默认 1，xPortStartScheduler() 会断言"向量表项必须直接是
+ *    vPortSVCHandler"，一旦不成立就触发 configASSERT（__BKPT + 死循环），
+ *    现象是上电立即卡死、心跳和 CAN 都不动。所以这里必须显式置 0。
+ *  - 若改成"直接路由"（向量表直接指向 port.c 的函数），再把这里改回 1。
+ *---------------------------------------------------------*/
+#define configCHECK_HANDLER_INSTALLATION        0
 
 /*-----------------------------------------------------------
  * 同步原语
@@ -44,10 +55,16 @@
  *---------------------------------------------------------*/
 #define configSUPPORT_STATIC_ALLOCATION         0
 #define configSUPPORT_DYNAMIC_ALLOCATION        1
-#define configTOTAL_HEAP_SIZE                   ((size_t)(16 * 1024))
+#define configTOTAL_HEAP_SIZE                   ((size_t)(64 * 1024))
 #define configAPPLICATION_ALLOCATED_HEAP        0
-/* 注意：ucHeap 是静态数组，默认落在 DTCM（链接脚本的 .bss）。
- * DTCM 不能被 DMA 访问，DMA 缓冲区不要用 pvPortMalloc()。 */
+/* 堆大小是内核所有动态对象的唯一来源：任务栈、TCB、队列、信号量、软件定时器。
+ * 64 KB 是按"6 个业务任务（栈合计约 12 KB）+ TCB/队列约 3 KB + 余量"估的，
+ * 当前只有 2 个任务时约用掉 5.5 KB。Code/R1 用的是 75 KB，要完全对齐可改成 75。
+ * 不够时会在 vApplicationMallocFailedHook() 的 __BKPT 停住。
+ *
+ * 注意：ucHeap 是静态数组，落在 DTCM（链接脚本的 .bss）。DTCM 占 128 KB，
+ * 提到 64 KB 后 DTCM 约用 70 KB；DTCM 不能被 DMA 访问，DMA 缓冲区不要用
+ * pvPortMalloc()，也别继续无脑加大堆，否则会把 DTCM 挤满。 */
 
 /*-----------------------------------------------------------
  * 钩子与调试（调试期建议全开）
