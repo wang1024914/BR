@@ -1,13 +1,15 @@
 #include "freertos_start.h"
 
-#include <string.h>
-
 #include "board_config.h"
 #include "chassis_control.h"
 #include "dji_motor.h"
 #include "m2006.h"
 #include "remote_revice.h"
 #include "vofa.h"
+
+#if DEBUG_BANNER_ENABLE || DEBUG_HEARTBEAT_ENABLE
+#include <string.h>
+#endif
 
 /*
  * 任务定义风格（与 2027Robocon/R1 保持一致，新增任务照此办理）：
@@ -52,11 +54,15 @@ static void ChassisTask(void *pvParameters);
 TaskHandle_t vofa_task_handle;
 static void VofaTask(void *pvParameters);
 
+#if DEBUG_HEARTBEAT_ENABLE
 #define DEBUG_HEARTBEAT_DIV    (DEBUG_HEARTBEAT_PERIOD_MS / DEBUG_TASK_PERIOD_MS)
 _Static_assert((DEBUG_HEARTBEAT_DIV > 0U),
                "DEBUG_HEARTBEAT_PERIOD_MS must not be smaller than DEBUG_TASK_PERIOD_MS");
+#endif
 
+#if DEBUG_BANNER_ENABLE || DEBUG_HEARTBEAT_ENABLE
 static void Debug_Send(const char *text);
+#endif
 
 /* FreeRTOS 入口，在 HAL 与外设初始化完成后由 main() 调用。 */
 void freertos_start(void)
@@ -120,7 +126,9 @@ static void StartTask(void *pvParameters)
 static void DebugTask(void *pvParameters)
 {
     TickType_t last_wake_time = xTaskGetTickCount();
+#if DEBUG_HEARTBEAT_ENABLE
     uint32_t heartbeat_div = 0U;
+#endif
 
     (void)pvParameters;
 
@@ -222,6 +230,7 @@ static void VofaTask(void *pvParameters)
     }
 }
 
+#if DEBUG_BANNER_ENABLE || DEBUG_HEARTBEAT_ENABLE
 /* 阻塞式发送一段字符串，仅供调试任务使用。 */
 static void Debug_Send(const char *text)
 {
@@ -230,6 +239,7 @@ static void Debug_Send(const char *text)
                             (uint16_t)strlen(text),
                             DEBUG_UART_TIMEOUT_MS);
 }
+#endif
 
 /* 任务栈溢出时停在调试器友好的状态。 */
 void vApplicationStackOverflowHook(TaskHandle_t task, char *task_name)
