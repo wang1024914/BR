@@ -6,13 +6,19 @@
  *  - 时钟树里 HCLK = 275 MHz（SYSCLK 550 MHz，AHB /2），configCPU_CLOCK_HZ 直接用
  *    SystemCoreClock，SystemClock_Config() 之后 FreeRTOS 才启动，取值正确。
  *  - HAL 时基已经改成 TIM7（stm32h7xx_hal_timebase_tim.c），SysTick 完全归 FreeRTOS。
- *  - 本文件不使用 vPortSVCHandler/xPortPendSVHandler/xPortSysTickHandler 宏，
- *    三个异常在 Core/Src/stm32h7xx_it.c 的 USER CODE 段里显式调用。
+ *  - 三个异常用直接路由：本文件把 port.c 的 vPortSVCHandler / xPortPendSVHandler /
+ *    xPortSysTickHandler 改名成向量表里的 SVC_Handler / PendSV_Handler /
+ *    SysTick_Handler，Core/Src/stm32h7xx_it.c 里 CubeMX 生成的同名空函数用宏改名避开。
  */
 #ifndef FREERTOS_CONFIG_H
 #define FREERTOS_CONFIG_H
 
 #include "stm32h7xx.h" /* SystemCoreClock、__disable_irq() */
+
+/* 直接路由：port.c 的 naked 端口函数直接占用向量表名，不走 C 包装 */
+#define vPortSVCHandler                         SVC_Handler
+#define xPortPendSVHandler                      PendSV_Handler
+#define xPortSysTickHandler                     SysTick_Handler
 
 /*-----------------------------------------------------------
  * 调度器基础配置
@@ -31,15 +37,10 @@
 #define configUSE_TASK_NOTIFICATIONS            1
 
 /*-----------------------------------------------------------
- * 异常入口安装检查（V11 新增，默认 1）
- *  - 本工程用"间接路由"：Core/Src/stm32h7xx_it.c 里的 SVC_Handler / PendSV_Handler
- *    只负责转发到 vPortSVCHandler() / xPortPendSVHandler()，向量表里装的是前者。
- *  - 若保持默认 1，xPortStartScheduler() 会断言"向量表项必须直接是
- *    vPortSVCHandler"，一旦不成立就触发 configASSERT（__BKPT + 死循环），
- *    现象是上电立即卡死、心跳和 CAN 都不动。所以这里必须显式置 0。
- *  - 若改成"直接路由"（向量表直接指向 port.c 的函数），再把这里改回 1。
+ * 异常入口安装检查（V11 新增）：
+ * 直接路由下向量表直接指向 port.c 的函数，开启后启动调度器时会校验安装是否正确。
  *---------------------------------------------------------*/
-#define configCHECK_HANDLER_INSTALLATION        0
+#define configCHECK_HANDLER_INSTALLATION        1
 
 /*-----------------------------------------------------------
  * 同步原语

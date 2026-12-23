@@ -22,6 +22,13 @@
 #include "stm32h7xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+/* 直接路由：向量表里的 SVC/PendSV/SysTick 由 FreeRTOS port.c 提供，
+ * CubeMX 生成的这三个空函数改名，避免符号重复。 */
+#ifdef BR_START_FREERTOS
+#define SVC_Handler             SVC_Handler_CubeMX
+#define PendSV_Handler          PendSV_Handler_CubeMX
+#define SysTick_Handler         SysTick_Handler_CubeMX
+#endif
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -46,13 +53,6 @@
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-/* FreeRTOS 移植层：异常入口在 port.c 里，这里只做转发。
- * 放在 USER CODE 段内，CubeMX 重新生成代码时不会被删除。 */
-#ifdef BR_START_FREERTOS
-extern void vPortSVCHandler(void);
-extern void xPortPendSVHandler(void);
-extern void xPortSysTickHandler(void);
-#endif
 /* USER CODE END 0 */
 
 /* External variables --------------------------------------------------------*/
@@ -145,9 +145,6 @@ void UsageFault_Handler(void)
 void SVC_Handler(void)
 {
   /* USER CODE BEGIN SVCall_IRQn 0 */
-#ifdef BR_START_FREERTOS
-  vPortSVCHandler();
-#endif
   /* USER CODE END SVCall_IRQn 0 */
   /* USER CODE BEGIN SVCall_IRQn 1 */
   /* USER CODE END SVCall_IRQn 1 */
@@ -170,9 +167,6 @@ void DebugMon_Handler(void)
 void PendSV_Handler(void)
 {
   /* USER CODE BEGIN PendSV_IRQn 0 */
-#ifdef BR_START_FREERTOS
-  xPortPendSVHandler();
-#endif
   /* USER CODE END PendSV_IRQn 0 */
   /* USER CODE BEGIN PendSV_IRQn 1 */
   /* USER CODE END PendSV_IRQn 1 */
@@ -184,9 +178,6 @@ void PendSV_Handler(void)
 void SysTick_Handler(void)
 {
   /* USER CODE BEGIN SysTick_IRQn 0 */
-#ifdef BR_START_FREERTOS
-  xPortSysTickHandler();
-#endif
   /* USER CODE END SysTick_IRQn 0 */
 
   /* USER CODE BEGIN SysTick_IRQn 1 */
