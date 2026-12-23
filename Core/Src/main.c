@@ -120,6 +120,9 @@ int main(void)
   (void)M2006_Init();
   (void)RS02_Init();
 
+  /* 底盘 3508 供电在 CN5（CAN1），POWER_OUT1_EN(PC14) 上电默认关，需要拉高 */
+  HAL_GPIO_WritePin(GPIOC, POWER_OUT1_EN_Pin, GPIO_PIN_SET);
+
   (void)BSP_CAN_Start(BSP_CAN_BUS_1);
   (void)BSP_CAN_Start(BSP_CAN_BUS_2);
   (void)BSP_CAN_Start(BSP_CAN_BUS_3);
