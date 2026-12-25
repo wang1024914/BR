@@ -159,7 +159,8 @@ static void MotorTask(void *pvParameters)
 
     for (;;)
     {
-        M2006_Update();
+        /* M2006 实际总线待确认，先停发；确认后再恢复 */
+        // M2006_Update();
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(MOTOR_TASK_PERIOD_MS));
     }
 }
