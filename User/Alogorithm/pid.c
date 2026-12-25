@@ -140,4 +140,56 @@ void PID_User_Init(void)
              0.2f, 0.0f, 0.0f,
              3000.0f,
              0.0f);
+
+    /*---------------- M3508 ID5 ----------------*/
+    PID_Init(&motor_3508_speed.ID5,
+             PID_SPEED,
+             10.0f, 0.0f, 0.5f,
+             M3508_OUTPUT_MAX,
+             3000.0f);
+
+    PID_Init(&motor_3508_angle.ID5,
+             PID_POSITION,
+             0.2f, 0.0f, 0.0f,
+             3000.0f,
+             0.0f);
+
+    /*---------------- M3508 ID6 ----------------*/
+    PID_Init(&motor_3508_speed.ID6,
+             PID_SPEED,
+             10.0f, 0.0f, 0.5f,
+             M3508_OUTPUT_MAX,
+             3000.0f);
+
+    PID_Init(&motor_3508_angle.ID6,
+             PID_POSITION,
+             0.2f, 0.0f, 0.0f,
+             3000.0f,
+             0.0f);
+
+    /*---------------- M3508 ID7 ----------------*/
+    PID_Init(&motor_3508_speed.ID7,
+             PID_SPEED,
+             10.0f, 0.0f, 0.5f,
+             M3508_OUTPUT_MAX,
+             3000.0f);
+
+    PID_Init(&motor_3508_angle.ID7,
+             PID_POSITION,
+             0.2f, 0.0f, 0.0f,
+             3000.0f,
+             0.0f);
+
+    /*---------------- M3508 ID8 ----------------*/
+    PID_Init(&motor_3508_speed.ID8,
+             PID_SPEED,
+             10.0f, 0.0f, 0.5f,
+             M3508_OUTPUT_MAX,
+             3000.0f);
+
+    PID_Init(&motor_3508_angle.ID8,
+             PID_POSITION,
+             0.2f, 0.0f, 0.0f,
+             3000.0f,
+             0.0f);
 }
