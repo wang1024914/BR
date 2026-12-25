@@ -50,6 +50,11 @@ void Climb_Start(Climb_t *climb)
     climb->stage = CLIMB_FRONT_SUPPORT;
 }
 
+void Climb_StartDown(Climb_t *climb)
+{
+    climb->stage = CLIMB_DOWN_EDGE;
+}
+
 void Climb_Update(Climb_t *climb,
                   const float height_mm[4],
                   unsigned char drive_done,
@@ -99,7 +104,48 @@ void Climb_Update(Climb_t *climb,
                 climb->stage = CLIMB_DONE;
             break;
 
+        case CLIMB_DOWN_EDGE:
+            Climb_SetTarget(action->target_mm, CLIMB_WHEEL_MM, CLIMB_WHEEL_MM);
+            action->drive = -1;
+            if (drive_done)
+                climb->stage = CLIMB_DOWN_REAR_LOWER;
+            break;
+
+        case CLIMB_DOWN_REAR_LOWER:
+            Climb_SetTarget(action->target_mm, CLIMB_WHEEL_MM, CLIMB_SUPPORT_MM);
+            if (Climb_Reached(height_mm, rear_ids, CLIMB_SUPPORT_MM))
+                climb->stage = CLIMB_DOWN_REAR_DRIVE;
+            break;
+
+        case CLIMB_DOWN_REAR_DRIVE:
+            Climb_SetTarget(action->target_mm, CLIMB_WHEEL_MM, CLIMB_SUPPORT_MM);
+            action->drive = -1;
+            if (drive_done)
+                climb->stage = CLIMB_DOWN_FRONT_DRIVE;
+            break;
+
+        case CLIMB_DOWN_FRONT_DRIVE:
+            Climb_SetTarget(action->target_mm, CLIMB_WHEEL_MM, CLIMB_SUPPORT_MM);
+            action->drive = -1;
+            if (drive_done)
+                climb->stage = CLIMB_DOWN_FRONT_LOWER;
+            break;
+
+        case CLIMB_DOWN_FRONT_LOWER:
+            Climb_SetTarget(action->target_mm, CLIMB_SUPPORT_MM, CLIMB_SUPPORT_MM);
+            if (Climb_Reached(height_mm, front_ids, CLIMB_SUPPORT_MM))
+                climb->stage = CLIMB_DOWN_LOWER;
+            break;
+
+        case CLIMB_DOWN_LOWER:
+            Climb_SetTarget(action->target_mm, CLIMB_WHEEL_MM, CLIMB_WHEEL_MM);
+            if (Climb_Reached(height_mm, front_ids, CLIMB_WHEEL_MM) &&
+                Climb_Reached(height_mm, rear_ids, CLIMB_WHEEL_MM))
+                climb->stage = CLIMB_DOWN_DONE;
+            break;
+
         case CLIMB_DONE:
+        case CLIMB_DOWN_DONE:
         case CLIMB_IDLE:
         default:
             Climb_SetTarget(action->target_mm, CLIMB_WHEEL_MM, CLIMB_WHEEL_MM);

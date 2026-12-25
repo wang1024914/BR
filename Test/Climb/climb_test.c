@@ -25,6 +25,13 @@ static const char *Stage_Name(Climb_Stage_e stage)
         case CLIMB_LIFT_REAR:     return "LIFT_REAR";
         case CLIMB_ADVANCE_REAR:  return "ADVANCE_REAR";
         case CLIMB_DONE:          return "DONE";
+        case CLIMB_DOWN_EDGE:     return "DOWN_EDGE";
+        case CLIMB_DOWN_REAR_LOWER:  return "DOWN_REAR_LOWER";
+        case CLIMB_DOWN_REAR_DRIVE:  return "DOWN_REAR_DRIVE";
+        case CLIMB_DOWN_FRONT_DRIVE: return "DOWN_FRONT_DRIVE";
+        case CLIMB_DOWN_FRONT_LOWER: return "DOWN_FRONT_LOWER";
+        case CLIMB_DOWN_LOWER:    return "DOWN_LOWER";
+        case CLIMB_DOWN_DONE:     return "DOWN_DONE";
     }
     return "?";
 }
@@ -148,6 +155,99 @@ int main(void)
             printf("FAIL 阶段顺序 [%d] 期望 %s 实际 %s\n",
                    i, Stage_Name(expected[i]), Stage_Name(order[i]));
             fail_count++;
+        }
+    }
+
+
+    /* 下降：上升的逆序，倒车回 L1 */
+    {
+        const Climb_Stage_e expected_down[] = {
+            CLIMB_DOWN_EDGE, CLIMB_DOWN_REAR_LOWER, CLIMB_DOWN_REAR_DRIVE,
+            CLIMB_DOWN_FRONT_DRIVE, CLIMB_DOWN_FRONT_LOWER, CLIMB_DOWN_LOWER,
+            CLIMB_DOWN_DONE
+        };
+        int down_ticks = 0;
+        int down_drive_ticks = 0;
+
+        Climb_StartDown(&climb);
+        expect(climb.stage == CLIMB_DOWN_EDGE, "开始下降进入倒车");
+
+        order_count = 0;
+        prev = CLIMB_DONE;
+        while (climb.stage != CLIMB_DOWN_DONE && down_ticks < 1000)
+        {
+            Climb_Stage_e stage = climb.stage;
+            unsigned char drive_done = 0;
+
+            if (stage != prev)
+            {
+                order[order_count++] = stage;
+                prev = stage;
+                down_drive_ticks = 0;
+            }
+
+            if (stage == CLIMB_DOWN_EDGE || stage == CLIMB_DOWN_REAR_DRIVE ||
+                stage == CLIMB_DOWN_FRONT_DRIVE)
+            {
+                down_drive_ticks++;
+                if (down_drive_ticks >= 5)
+                    drive_done = 1;
+            }
+
+            Climb_Update(&climb, height_mm, drive_done, &action);
+
+            switch (stage)
+            {
+                case CLIMB_DOWN_EDGE:
+                    Expect_Targets(action.target_mm, 0.0f, 0.0f);
+                    expect(action.drive == -1, "下降倒车出边");
+                    break;
+                case CLIMB_DOWN_REAR_LOWER:
+                    Expect_Targets(action.target_mm, 0.0f, 300.0f);
+                    expect(action.drive == 0, "后组下降到 L1 高度");
+                    break;
+                case CLIMB_DOWN_REAR_DRIVE:
+                    Expect_Targets(action.target_mm, 0.0f, 300.0f);
+                    expect(action.drive == -1, "后轮落地倒车");
+                    break;
+                case CLIMB_DOWN_FRONT_DRIVE:
+                    Expect_Targets(action.target_mm, 0.0f, 300.0f);
+                    expect(action.drive == -1, "前轮出边倒车");
+                    break;
+                case CLIMB_DOWN_FRONT_LOWER:
+                    Expect_Targets(action.target_mm, 300.0f, 300.0f);
+                    expect(action.drive == 0, "前组下降到 L1 高度");
+                    break;
+                case CLIMB_DOWN_LOWER:
+                    Expect_Targets(action.target_mm, 0.0f, 0.0f);
+                    expect(action.drive == 0, "底盘落回 L1");
+                    break;
+                default:
+                    break;
+            }
+
+            Approach(height_mm, action.target_mm, 40.0f);
+            down_ticks++;
+        }
+
+        if (climb.stage == CLIMB_DOWN_DONE && order_count > 0 &&
+            order[order_count - 1] != CLIMB_DOWN_DONE)
+            order[order_count++] = CLIMB_DOWN_DONE;
+
+        expect(climb.stage == CLIMB_DOWN_DONE, "下降流程走完");
+        expect(down_ticks < 1000, "下降没有死循环");
+        expect(order_count == (int)(sizeof(expected_down) / sizeof(expected_down[0])), "下降阶段数量");
+        expect(fabsf(height_mm[0]) < 0.01f && fabsf(height_mm[1]) < 0.01f &&
+               fabsf(height_mm[2]) < 0.01f && fabsf(height_mm[3]) < 0.01f, "下降后四组回最低位");
+
+        for (i = 0; i < (int)(sizeof(expected_down) / sizeof(expected_down[0])) && i < order_count; i++)
+        {
+            if (order[i] != expected_down[i])
+            {
+                printf("FAIL 下降阶段顺序 [%d] 期望 %s 实际 %s\n",
+                       i, Stage_Name(expected_down[i]), Stage_Name(order[i]));
+                fail_count++;
+            }
         }
     }
 
