@@ -1,6 +1,7 @@
 #include "rs02_motor.h"
 #include "Motor_config.h"
 #include <math.h>
+#include <string.h>
 
 /* 灵足 RS02 使用说明书，私有协议通信类型 1、2 的满量程。 */
 #define POS_MAX     12.5663706f  // ±4π rad
@@ -28,6 +29,10 @@ static size_t FindMotor(uint8_t id)
     return sizeof(ids);
 }
 
+enum { MODE = 0x7005, SPEED = 0x700A, TORQUE_LIMIT = 0x700B, CURRENT_LIMIT = 0x7018, CAN_TIMEOUT = 0x7028 };
+static volatile uint8_t speed_ack[sizeof(ids)];
+static float current_limit[sizeof(ids)], torque_limit[sizeof(ids)];
+
 static uint16_t ReadBE(const uint8_t *data)
 {
     return ((uint16_t)data[0] << 8) | data[1];
@@ -35,7 +40,7 @@ static uint16_t ReadBE(const uint8_t *data)
 
 static void RS02_RxCallback(BSP_CAN_Bus_e source, const BSP_CAN_Frame_t *frame)
 {
-    if (source != bus || frame->length != 8U || (frame->id >> 24) != 2U ||
+    if (source != bus || frame->length != 8U ||
         (uint8_t)frame->id != RS02_HOST_ID)
     {
         return;
@@ -47,7 +52,25 @@ static void RS02_RxCallback(BSP_CAN_Bus_e source, const BSP_CAN_Frame_t *frame)
         return;
     }
 
+    if ((frame->id >> 16) == (17U << 8))
+    {
+        const uint16_t index = frame->data[0] | ((uint16_t)frame->data[1] << 8);
+        float value;
+        memcpy(&value, frame->data + 4, sizeof(value));
+        if (index == 0x7019 && isfinite(value))
+        {
+            feedback[i].mech_rad = value;
+            feedback[i].mech_ms = HAL_GetTick();
+        }
+        else if (index == MODE && frame->data[4] == 2U) { speed_ack[i] |= 1U; }
+        else if (index == SPEED && value == 0.0f) { speed_ack[i] |= 2U; }
+        else if (index == CURRENT_LIMIT && fabsf(value - current_limit[i]) < 0.001f) { speed_ack[i] |= 4U; }
+        else if (index == TORQUE_LIMIT && fabsf(value - torque_limit[i]) < 0.001f) { speed_ack[i] |= 8U; }
+        return;
+    }
+    if ((frame->id >> 24) != 2U) { return; }
     feedback[i] = (RS02_Feedback_t){
+        .mech_rad = feedback[i].mech_rad, .mech_ms = feedback[i].mech_ms,
         .position_rad  = ReadBE(frame->data) * (2 * POS_MAX / 65535.0f) - POS_MAX,
         .speed_rad_s   = ReadBE(frame->data + 2) * (2 * SPEED_MAX / 65535.0f) - SPEED_MAX,
         .torque_nm     = ReadBE(frame->data + 4) * (2 * TORQUE_MAX / 65535.0f) - TORQUE_MAX,
@@ -98,6 +121,47 @@ static BSP_CAN_Status_e Send(uint8_t id, uint32_t type, uint32_t field, BSP_CAN_
     frame.id = (type << 24) | (field << 8) | id;
     frame.length = 8U;
     return BSP_CAN_SendExt(bus, &frame);
+}
+
+/* 类型 17 读取，18 写入。STM32 与协议参数均为小端。 */
+static BSP_CAN_Status_e Param(uint8_t id, uint16_t index, const void *value)
+{
+    BSP_CAN_Frame_t frame = {.data = {(uint8_t)index, (uint8_t)(index >> 8)}};
+    if (value) { memcpy(frame.data + 4, value, 4); }
+    return Send(id, value ? 18U : 17U, RS02_HOST_ID, frame);
+}
+
+BSP_CAN_Status_e RS02_ReadMechPos(uint8_t id) { return Param(id, 0x7019, NULL); }
+
+BSP_CAN_Status_e RS02_SetSpeed(uint8_t id, float rad_s)
+{
+    return fabsf(rad_s) <= SPEED_MAX ? Param(id, SPEED, &rad_s) : BSP_CAN_INVALID_ARGUMENT;
+}
+
+BSP_CAN_Status_e RS02_PrepareSpeed(uint8_t id, float amps, float torque, uint32_t timeout_ms)
+{
+    const size_t i = FindMotor(id);
+    if (i == sizeof(ids) || !(amps > 0 && amps <= 23 && torque > 0 && torque <= TORQUE_MAX) ||
+        !timeout_ms || timeout_ms > UINT32_MAX / 20U) { return BSP_CAN_INVALID_ARGUMENT; }
+    current_limit[i] = amps;
+    torque_limit[i] = torque;
+    speed_ack[i] = 0;
+    const uint32_t mode = 2U, ticks = timeout_ms * 20U;
+    const float zero = 0;
+    const uint16_t index[] = {MODE, SPEED, CURRENT_LIMIT, TORQUE_LIMIT};
+    const void *value[] = {&mode, &zero, &amps, &torque};
+    for (unsigned n = 0; n < 4; n++)
+    {
+        if (Param(id, index[n], value[n]) != BSP_CAN_OK || Param(id, index[n], NULL) != BSP_CAN_OK)
+        { return BSP_CAN_ERROR; }
+    }
+    return Param(id, CAN_TIMEOUT, &ticks);
+}
+
+uint8_t RS02_SpeedReady(uint8_t id)
+{
+    const size_t i = FindMotor(id);
+    return i < sizeof(ids) && speed_ack[i] == 15U;
 }
 
 BSP_CAN_Status_e RS02_Enable(uint8_t id)

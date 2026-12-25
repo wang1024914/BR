@@ -4,6 +4,7 @@
 
 #include "board_config.h"
 #include "m2006.h"
+#include "Chassis_lift.h"
 #include "remote_revice.h"
 
 /*
@@ -121,6 +122,7 @@ static void MotorTask(void *pvParameters)
     for (;;)
     {
         M2006_Update();
+        Chassis_Lift_Update();
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(MOTOR_TASK_PERIOD_MS));
     }
 }

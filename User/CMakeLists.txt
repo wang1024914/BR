@@ -8,6 +8,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Alogorithm/pid.c
 
     BSP/bsp_can.c
+    Control/Chassis_lift.c
 
     Device/Motor/dji_motor.c
     Device/Motor/dm_motor.c
@@ -22,6 +23,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/Alogorithm
     ${CMAKE_CURRENT_SOURCE_DIR}/BSP
     ${CMAKE_CURRENT_SOURCE_DIR}/Config
+    ${CMAKE_CURRENT_SOURCE_DIR}/Control
     ${CMAKE_CURRENT_SOURCE_DIR}/Device/Motor
     ${CMAKE_CURRENT_SOURCE_DIR}/Device/Remote
 )

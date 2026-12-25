@@ -242,7 +242,6 @@ static void DJI_Motor_CAN_RxCallback(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_
     {
         return;
     }
-
     if (can_bus == BSP_CAN_BUS_1)
     {
         can_data = &can1_motor_data;
