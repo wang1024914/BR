@@ -91,7 +91,7 @@ static void RC_Dead_Zone(int16_t *value)
 /*-----------------------------------------------------------------------解析RC帧--------------------------------------------------------*/
 static void RC_Frame_Analysis(const uint8_t *data_buff)
 {
-    int16_t channels[16];
+    int16_t channels[16] = {0};
 
     if ((data_buff[0] != CRSF_ADDRESS)|| (data_buff[1] != CRSF_LEN_RC_CHANNELS)|| (data_buff[2] != CRSF_TYPE_RC_CHANNELS_PACKED))
     {
@@ -111,7 +111,7 @@ static void RC_Frame_Analysis(const uint8_t *data_buff)
     channels[10] = (int16_t)(((data_buff[16] >> 6) | (data_buff[17] << 2) | (data_buff[18] << 10)) & 0x07FFU);
     channels[11] = (int16_t)(((data_buff[18] >> 1) | (data_buff[19] << 7)) & 0x07FFU);
 
-    channels[0] -= 960;
+    channels[0] -= 992;
     channels[1] -= 992;
     channels[2] -= 992;
     channels[3] -= 992;
