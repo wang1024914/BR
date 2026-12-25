@@ -20,10 +20,10 @@ void Chassis_Control_Update(void)
     DJI_Motor_t *motors[4];
     uint8_t count = 0U;
 
-    // AETR Mode 2：左摇杆上下为前后，右摇杆左右为横移，左摇杆左右为自转
+    // 左摇杆上下为前后、左右为平移，右摇杆左右为自转；ch1 负值左转，ch4 负值左平移
     vx = (float)Elrs.left_y / CHASSIS_STICK_FULL * CHASSIS_VX_MAX_MM_S;
-    vy = -(float)Elrs.right_x / CHASSIS_STICK_FULL * CHASSIS_VY_MAX_MM_S;
-    wz = -(float)Elrs.left_x / CHASSIS_STICK_FULL * CHASSIS_WZ_MAX_RAD_S;
+    vy = -(float)Elrs.left_x / CHASSIS_STICK_FULL * CHASSIS_VY_MAX_MM_S;
+    wz = -(float)Elrs.right_x / CHASSIS_STICK_FULL * CHASSIS_WZ_MAX_RAD_S;
 
     // x 向前、y 向左、wz 逆时针为正，轮序 LF、RF、LB、RB；麦轮装成 O 型时把 vy 取反
     Mecanum_Solve(vx, vy, wz,
