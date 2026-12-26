@@ -7,6 +7,7 @@ typedef enum
 {
     CLIMB_IDLE = 0,
     CLIMB_FRONT_SUPPORT,
+    CLIMB_FRONT_ON,
     CLIMB_LIFT_FRONT,
     CLIMB_FORWARD,
     CLIMB_LIFT_REAR,

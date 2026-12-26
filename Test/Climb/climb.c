@@ -68,6 +68,13 @@ void Climb_Update(Climb_t *climb,
             Climb_SetTarget(action->target_mm, CLIMB_SUPPORT_MM, CLIMB_SUPPORT_MM);
             if (Climb_Reached(height_mm, front_ids, CLIMB_SUPPORT_MM) &&
                 Climb_Reached(height_mm, rear_ids, CLIMB_SUPPORT_MM))
+                climb->stage = CLIMB_FRONT_ON;
+            break;
+
+        case CLIMB_FRONT_ON:
+            Climb_SetTarget(action->target_mm, CLIMB_SUPPORT_MM, CLIMB_SUPPORT_MM);
+            action->drive = 1;
+            if (drive_done)
                 climb->stage = CLIMB_LIFT_FRONT;
             break;
 

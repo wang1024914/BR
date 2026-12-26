@@ -19,6 +19,7 @@ static const char *Stage_Name(Climb_Stage_e stage)
     {
         case CLIMB_IDLE:          return "IDLE";
         case CLIMB_FRONT_SUPPORT: return "FRONT_SUPPORT";
+        case CLIMB_FRONT_ON:      return "FRONT_ON";
         case CLIMB_LIFT_FRONT:    return "LIFT_FRONT";
         case CLIMB_FORWARD:       return "FORWARD";
         case CLIMB_REAR_SUPPORT:  return "REAR_SUPPORT";
@@ -63,7 +64,7 @@ static void Approach(float height_mm[4], const float target_mm[4], float step_mm
 int main(void)
 {
     const Climb_Stage_e expected[] = {
-        CLIMB_FRONT_SUPPORT, CLIMB_LIFT_FRONT, CLIMB_FORWARD,
+        CLIMB_FRONT_SUPPORT, CLIMB_FRONT_ON, CLIMB_LIFT_FRONT, CLIMB_FORWARD,
         CLIMB_LIFT_REAR, CLIMB_REAR_SUPPORT, CLIMB_ADVANCE_REAR, CLIMB_DONE
     };
     Climb_t climb;
@@ -98,7 +99,7 @@ int main(void)
             drive_ticks = 0;
         }
 
-        if (stage == CLIMB_FORWARD || stage == CLIMB_REAR_SUPPORT || stage == CLIMB_ADVANCE_REAR)
+        if (stage == CLIMB_FRONT_ON || stage == CLIMB_FORWARD || stage == CLIMB_REAR_SUPPORT || stage == CLIMB_ADVANCE_REAR)
         {
             drive_ticks++;
             if (drive_ticks >= 5)
@@ -112,6 +113,10 @@ int main(void)
             case CLIMB_FRONT_SUPPORT:
                 Expect_Targets(action.target_mm, 283.0f, 283.0f);
                 expect(action.drive == 0, "前支撑不动");
+                break;
+            case CLIMB_FRONT_ON:
+                Expect_Targets(action.target_mm, 283.0f, 283.0f);
+                expect(action.drive == 1, "前支撑杆上 L2 前进");
                 break;
             case CLIMB_LIFT_FRONT:
                 Expect_Targets(action.target_mm, 0.0f, 283.0f);
