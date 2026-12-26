@@ -30,7 +30,7 @@
 | USART10 | PE2 RX / PE3 TX | 115200 8N1 | 用途待定（PE2/PE3 用了两个不同 AF） |
 | FDCAN1 | **PD0 RX / PD1 TX** | Classic，1 Mbps | M3508 驱动电机（CN5） |
 | FDCAN2 | **PB5 RX / PB6 TX** | Classic，1 Mbps | GM6020 转向电机（CN4） |
-| FDCAN3 | PD12 RX / PD13 TX | Classic，1 Mbps | 备用（CN6） |
+| FDCAN3 | PD12 RX / PD13 TX | Classic，1 Mbps | RS02 底盘升降（CN6） |
 
 全部外设均**未开启** DMA，UART 也没有中断。FDCAN 的收发 FIFO 与 NVIC 已配好
 （FDCAN1 RX 16 / FDCAN2/3 RX 8、三路 TX 32 帧，IT0 中断优先级 5），报文 RAM 偏移
@@ -97,6 +97,7 @@ PID_User_Init();          /* 先给 PID 参数 */
 DJI_Motor_Init();         /* 注册 DJI 反馈解析 */
 DM_Motor_Init();          /* 注册 DM 反馈解析 */
 (void)M2006_Init();       /* 注册 M2006 反馈队列，按 Motor_config.h 建电机表 */
+(void)RS02_Init();       /* 注册 CAN3 扩展帧反馈 */
 BSP_CAN_Start(BSP_CAN_BUS_1/2/3);   /* 最后启动总线与接收中断 */
 ```
 
@@ -125,8 +126,17 @@ if (M2006_GetState(1U, &state) == M2006_OK) {
 
 **注意**：`CAN1/2/3_Send_DJI_Motor()` 需要周期调用（建议 1 ms）；反馈
 （`ecd`/`speed`/`current`/`temperature`）在 CAN 中断里自动更新。
-目前 `User/Application/freertos_start.c` 里的 `MotorTask` 只驱动 M2006，
-**DJI 电机上电后不会自动发帧**——接控制层时按 `AGENTS.md` 的模板补发帧任务。
+MotorTask 周期更新 M2006 和底盘升降，不自动发送其他 DJI 电机的控制帧。
+
+### RS02 底盘升降
+
+CAN3（CN6）上 ID 1 至 4 依次为右前、右后、左后、左前，夹爪方向为前。上电先由 `RS02_Init()` 注册反馈。首次升降前四角须位于机械最低位，首次使能后用四台电机的多圈机械角取零。
+
+在同一电机任务中单次调用 `Chassis_Lift_Move(200.0f)` 请求相对零点 200 mm 的高度，返回值表示是否受理。用 `Chassis_Lift_At(200.0f)` 判断到位，下降用 `Chassis_Lift_Move(0.0f)`。`Chassis_Lift_Update()` 已接入 MotorTask，调用方无需重复调度。故障用 `Chassis_Lift_Fault()` 查询，运动中调用 `Chassis_Lift_Stop()` 会锁存停止并请求零速。零速下仍可能带力，复位前应先可靠支撑。
+
+参数在 `User/Config/Chassis_lift_config.h`。RS02 内部速度闭环，控制周期 5 ms，限速 150 mm/s，加速度 250 mm/s²，轨迹减速度 200 mm/s²，预留制动响应 35 ms。四角高差限值 6 mm，位置和状态反馈时限 25 ms，单轴电流限制 4 A，转矩限制 4 N·m。
+
+正式工程尚未绑定升降触发，上电不自动使能 RS02。
 
 ## 2.6 遥控接收（UART7 + ELRS/CRSF）
 
@@ -189,7 +199,7 @@ arm-none-eabi-nm build/Debug/BR.elf | grep rx_buff
 |---|---|---|---|---|
 | StartTask | 256 | 1 | 一次性 | 创建其余任务后自删 |
 | DebugTask | 512 | 1 | 10 ms | 上电横幅 + 1 s 心跳，验证调度器与 HAL 时基 |
-| MotorTask | 256 | 4 | 1 ms | M2006 收反馈、四模式闭环、0x200/0x1FF 发帧 |
+| MotorTask | 256 | 4 | 1 ms | M2006 闭环及 RS02 底盘升降更新 |
 | RemoteTask | 256 | 4 | 2 ms | 调 `RC_Receive()`，维持 UART7 DMA 接收 |
 
 新增任务见 `AGENTS.md` 第 3 节。`configMAX_PRIORITIES = 8`，可用 0–7。

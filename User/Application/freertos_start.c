@@ -4,6 +4,7 @@
 #include "chassis_control.h"
 #include "dji_motor.h"
 #include "m2006.h"
+#include "Chassis_lift.h"
 #include "remote_revice.h"
 #include "vofa.h"
 
@@ -161,6 +162,7 @@ static void MotorTask(void *pvParameters)
     {
         /* M2006 实际总线待确认，先停发；确认后再恢复 */
         // M2006_Update();
+        Chassis_Lift_Update();
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(MOTOR_TASK_PERIOD_MS));
     }
 }
