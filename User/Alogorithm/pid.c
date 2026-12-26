@@ -157,7 +157,7 @@ void PID_User_Init(void)
     /*---------------- M3508 ID6 ----------------*/
     PID_Init(&motor_3508_speed.ID6,
              PID_SPEED,
-             10.0f, 0.0f, 0.5f,
+             15.0f, 0.0f, 0.5f,
              M3508_OUTPUT_MAX,
              3000.0f);
 
