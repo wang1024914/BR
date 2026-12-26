@@ -80,20 +80,20 @@ void Climb_Update(Climb_t *climb,
             break;
 
         case CLIMB_REAR_LOWER:
-            Climb_SetTarget(action->target_mm, CLIMB_SUPPORT_MM, CLIMB_SUPPORT_MM);
-            if (Climb_Reached(height_mm, front_ids, CLIMB_SUPPORT_MM) &&
+            Climb_SetTarget(action->target_mm, CLIMB_SUPPORT_MM + CLIMB_CLEAR_MM, CLIMB_SUPPORT_MM);
+            if (Climb_Reached(height_mm, front_ids, CLIMB_SUPPORT_MM + CLIMB_CLEAR_MM) &&
                 Climb_Reached(height_mm, rear_ids, CLIMB_SUPPORT_MM))
                 climb->stage = CLIMB_LIFT_REAR;
             break;
 
         case CLIMB_LIFT_REAR:
-            Climb_SetTarget(action->target_mm, CLIMB_SUPPORT_MM, CLIMB_WHEEL_MM);
+            Climb_SetTarget(action->target_mm, CLIMB_SUPPORT_MM + CLIMB_CLEAR_MM, CLIMB_WHEEL_MM);
             if (Climb_Reached(height_mm, rear_ids, CLIMB_WHEEL_MM))
                 climb->stage = CLIMB_REAR_ADVANCE;
             break;
 
         case CLIMB_REAR_ADVANCE:
-            Climb_SetTarget(action->target_mm, CLIMB_SUPPORT_MM, CLIMB_WHEEL_MM);
+            Climb_SetTarget(action->target_mm, CLIMB_SUPPORT_MM + CLIMB_CLEAR_MM, CLIMB_WHEEL_MM);
             action->drive = -1;
             if (drive_done)
                 climb->stage = CLIMB_LIFT_FRONT;

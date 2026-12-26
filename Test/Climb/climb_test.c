@@ -121,15 +121,15 @@ int main(void)
                 expect(action.drive == -1, "后支撑杆上 L2 倒车");
                 break;
             case CLIMB_REAR_LOWER:
-                Expect_Targets(action.target_mm, 283.0f, 283.0f);
-                expect(action.drive == 0, "后支撑落面不动");
+                Expect_Targets(action.target_mm, 313.0f, 283.0f);
+                expect(action.drive == 0, "后支撑落面只降后组不动");
                 break;
             case CLIMB_LIFT_REAR:
-                Expect_Targets(action.target_mm, 283.0f, 0.0f);
+                Expect_Targets(action.target_mm, 313.0f, 0.0f);
                 expect(action.drive == 0, "抬后轮不动");
                 break;
             case CLIMB_REAR_ADVANCE:
-                Expect_Targets(action.target_mm, 283.0f, 0.0f);
+                Expect_Targets(action.target_mm, 313.0f, 0.0f);
                 expect(action.drive == -1, "后移倒车");
                 break;
             case CLIMB_LIFT_FRONT:
