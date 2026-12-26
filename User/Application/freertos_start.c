@@ -285,7 +285,7 @@ void vApplicationMallocFailedHook(void)
     }
 }
 
-/* 爬升任务：测试用遥控触发，E 拨档 1 上 L2、3 下 L2，A 键停止；正式全自动时改为状态机外部触发。 */
+/* 爬升任务：测试用遥控触发，E 键按下一次是上 L2（完成上升后是下 L2），A 键停止；正式全自动时改为状态机外部触发。 */
 static void ClimbTask(void *pvParameters)
 {
     TickType_t last_wake_time = xTaskGetTickCount();

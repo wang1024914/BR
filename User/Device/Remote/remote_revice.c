@@ -118,7 +118,7 @@ static void RC_Frame_Analysis(const uint8_t *data_buff)
     channels[9] -= 992;
     channels[11] -= 992;
 
-    RC_Gear_Change(&channels[5]);
+    RC_Key_Change(&channels[5]);
     RC_Gear_Change(&channels[6]);
     RC_Gear_Change(&channels[7]);
 
