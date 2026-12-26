@@ -112,11 +112,11 @@ int main(void)
         switch (stage)
         {
             case CLIMB_FRONT_SUPPORT:
-                Expect_Targets(action.target_mm, 303.0f, 303.0f);
+                Expect_Targets(action.target_mm, 313.0f, 313.0f);
                 expect(action.drive == 0, "前支撑不动");
                 break;
             case CLIMB_FRONT_ON:
-                Expect_Targets(action.target_mm, 303.0f, 303.0f);
+                Expect_Targets(action.target_mm, 313.0f, 313.0f);
                 expect(action.drive == 1, "前支撑杆上 L2 前进");
                 break;
             case CLIMB_FRONT_LOWER:
