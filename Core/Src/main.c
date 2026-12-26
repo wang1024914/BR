@@ -29,6 +29,7 @@
 #include "dji_motor.h"
 #include "dm_motor.h"
 #include "m2006.h"
+#include "Sky_gripper.h"
 #include "rs02_motor.h"
 #include "pid.h"
 
@@ -118,6 +119,7 @@ int main(void)
   DJI_Motor_Init();
   DM_Motor_Init();
   (void)M2006_Init();
+  Sky_Gripper_Init();
   (void)RS02_Init();
 
   (void)BSP_CAN_Start(BSP_CAN_BUS_1);

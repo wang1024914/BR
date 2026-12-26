@@ -8,7 +8,7 @@
 #include "Motor_config.h"
 
 /*
- * M2006 + C610/C620 设备层：
+ * M2006 + C610、M3508 + C620 共用设备层：
  *   - CAN 接收中断只把 0x201~0x208 反馈帧压入环形队列，协议解析放在 1 kHz 任务里；
  *   - 发送按 0x200（ID 1~4）/0x1FF（ID 5~8）组帧，一帧带 4 台电机；
  *   - 反馈超时、未使能、无反馈时强制 0 电流；
@@ -45,21 +45,27 @@ typedef struct
     uint8_t esc_type;                           //0=C610，1=C620
     float current_limit_a;                      //电流限幅，A
     float speed_limit_rad_s;                    //速度限幅，rad/s
+    float positive_position_limit_rad_s;        //位置模式正向速度上限，rad/s
     bool position_limit_enabled;                //位置软限位开关
     float position_min_rev;                     //位置下限，rev
     float position_max_rev;                     //位置上限，rev
     float position_deadband_rev;                //位置环死区，rev
     float angle_deadband_rad;                   //角度环死区，rad
+
+    float speed_kp;                             //速度环比例
+    float speed_ki;                             //速度环积分（每 1 ms）
+    float speed_kd;                             //速度环微分（每 1 ms）
+    float position_kp;                          //位置环比例
+    float position_ki;                          //位置环积分（每 1 ms）
+    float position_kd;                          //位置环微分（每 1 ms）
+    float angle_kp;                             //角度环比例
+    float angle_ki;                             //角度环积分（每 1 ms）
+    float angle_kd;                             //角度环微分（每 1 ms）
+
     uint32_t offline_timeout_ms;                //反馈超时，ms
     M2006_Mode_e default_mode;                  //上电默认模式
     bool start_enabled;                         //上电是否使能
 } M2006_Config_t;
-
-typedef struct
-{
-    uint8_t esc_id;                             //电调 ID
-    int8_t direction;                           //安装方向
-} M2006_Hardware_t;
 
 typedef struct
 {
@@ -96,6 +102,7 @@ typedef struct
     float current_command_a;                    //本周期电流指令，A
     int16_t current_command_raw;                //本周期原始电流指令
 
+    float position_speed_scale;                 //本次位置指令的速度倍率
     PID_t speed_pid;                            //速度环
     PID_t position_pid;                         //位置环
     PID_t angle_pid;                            //角度环
@@ -109,6 +116,7 @@ typedef struct
     M2006_Motor_t motors[M2006_MAX_MOTORS];     //下标 = esc_id - 1
 
     volatile BSP_CAN_Frame_t rx_queue[M2006_RX_QUEUE_SIZE]; //中断写入、任务读出
+    volatile uint32_t rx_ms[M2006_RX_QUEUE_SIZE]; //按到达时刻计算离线时间，积压帧不刷新时间戳
     volatile uint8_t rx_head;                   //中断写
     volatile uint8_t rx_tail;                   //任务写
     volatile uint32_t rx_overflow;              //队列满丢弃计数
@@ -125,19 +133,10 @@ _Static_assert((sizeof(s_m2006_hardware) / sizeof(s_m2006_hardware[0])) >= 1U,
 _Static_assert((sizeof(s_m2006_hardware) / sizeof(s_m2006_hardware[0])) <= M2006_MAX_MOTORS,
                "M2006_MOTOR_TABLE supports at most 8 motors");
 _Static_assert((M2006_ESC_TYPE <= 1U), "M2006_ESC_TYPE must be 0 (C610) or 1 (C620)");
-_Static_assert((M2006_DEFAULT_MODE <= (uint8_t)M2006_MODE_ANGLE),
-               "M2006_DEFAULT_MODE must be 0..3");
 _Static_assert((M2006_CAN_BUS_INDEX < (uint8_t)BSP_CAN_BUS_COUNT),
                "M2006_CAN_BUS_INDEX must be 0..2");
 _Static_assert((M2006_GEAR_RATIO > 0.0f), "M2006_GEAR_RATIO must be positive");
-_Static_assert((M2006_CURRENT_LIMIT_A > 0.0f), "M2006_CURRENT_LIMIT_A must be positive");
-_Static_assert((M2006_ESC_TYPE == 0U) ? (M2006_CURRENT_LIMIT_A <= 10.0f)
-                                      : (M2006_CURRENT_LIMIT_A <= 20.0f),
-               "M2006_CURRENT_LIMIT_A exceeds the selected ESC range");
-_Static_assert((M2006_SPEED_LIMIT_RAD_S > 0.0f), "M2006_SPEED_LIMIT_RAD_S must be positive");
 _Static_assert((M2006_OFFLINE_TIMEOUT_MS > 0U), "M2006_OFFLINE_TIMEOUT_MS must be positive");
-_Static_assert((M2006_POSITION_MIN_REV < M2006_POSITION_MAX_REV),
-               "M2006_POSITION_MIN_REV must be smaller than M2006_POSITION_MAX_REV");
 
 static void M2006_ResetControl(M2006_Motor_t *motor, bool follow_current);
 
@@ -211,13 +210,17 @@ static M2006_Motor_t *M2006_FindMotor(uint8_t esc_id)
 }
 
 /*============================== 反馈换算与多圈展开 ==============================*/
+static float M2006_CountsToRev(const M2006_Motor_t *motor, int32_t counts)
+{
+    return ((float)counts / M2006_ENCODER_COUNTS_PER_REV) / motor->cfg.gear_ratio;
+}
+
 static void M2006_UpdateDerived(M2006_Motor_t *motor)
 {
     const float direction = (float)motor->cfg.direction;
     const int32_t counts = motor->total_counts - motor->zero_counts;
-    const float rotor_revs = (float)counts / M2006_ENCODER_COUNTS_PER_REV;
 
-    motor->position_rev = (rotor_revs / motor->cfg.gear_ratio) * direction;
+    motor->position_rev = M2006_CountsToRev(motor, counts) * direction;
     motor->angle_rad = M2006_WrapPi(motor->position_rev * M2006_TWO_PI);
     motor->speed_rad_s = ((float)motor->raw_speed_rpm * M2006_RPM_TO_RAD_PER_S /
                           motor->cfg.gear_ratio) * direction;
@@ -237,7 +240,8 @@ static void M2006_ParseFeedback(M2006_Motor_t *motor, const uint8_t data[8], uin
     motor->raw_speed_rpm = raw_speed;
     motor->raw_current = raw_current;
     motor->raw_temperature = data[6];
-    motor->temperature_valid = true;
+    /* C610 的 data[6] 是保留字节，只有 C620 才是温度。 */
+    motor->temperature_valid = (motor->cfg.esc_type != 0U);
 
     if (!motor->unwrap_initialized)
     {
@@ -293,6 +297,7 @@ static void M2006_ResetControl(M2006_Motor_t *motor, bool follow_current)
         return;
     }
 
+    motor->position_speed_scale = 1.0f;
     switch (motor->mode)
     {
         case M2006_MODE_SPEED:
@@ -351,6 +356,10 @@ static void M2006_ComputeControl(M2006_Motor_t *motor)
                                                 -motor->cfg.speed_limit_rad_s,
                                                 motor->cfg.speed_limit_rad_s);
             current = PID_Calc(&motor->speed_pid, motor->speed_setpoint, motor->speed_rad_s);
+            if (motor->cfg.esc_id == M3508_EXTENSION_ID)
+            {
+                current = M2006_Clamp(current, -M3508_SEEK_CURRENT_LIMIT_A, M3508_SEEK_CURRENT_LIMIT_A);
+            }
             break;
 
         case M2006_MODE_POSITION:
@@ -369,12 +378,12 @@ static void M2006_ComputeControl(M2006_Motor_t *motor)
             }
             else
             {
-                motor->speed_setpoint = PID_Calc(&motor->position_pid, target, motor->position_rev);
+                float speed = PID_Calc(&motor->position_pid, target, motor->position_rev);
+                if (speed > 0.0f) { speed *= motor->position_speed_scale; }
+                motor->speed_setpoint = M2006_Clamp(speed, -motor->cfg.speed_limit_rad_s,
+                                                    motor->cfg.positive_position_limit_rad_s);
             }
 
-            motor->speed_setpoint = M2006_Clamp(motor->speed_setpoint,
-                                                -motor->cfg.speed_limit_rad_s,
-                                                motor->cfg.speed_limit_rad_s);
             current = PID_Calc(&motor->speed_pid, motor->speed_setpoint, motor->speed_rad_s);
             break;
         }
@@ -421,15 +430,13 @@ static void M2006_ComputeControl(M2006_Motor_t *motor)
 }
 
 /*============================== CAN 组帧与接收 ==============================*/
-static void M2006_WriteCommand(const M2006_Motor_t *motor, uint8_t data[8], uint8_t slot)
+static void M2006_WriteCommand(uint16_t raw, uint8_t data[8], uint8_t slot)
 {
-    const uint16_t raw = (uint16_t)motor->current_command_raw;
-
     data[slot * 2U] = (uint8_t)(raw >> 8);
     data[(slot * 2U) + 1U] = (uint8_t)(raw & 0xFFU);
 }
 
-static void M2006_SendFrames(void)
+static void M2006_SendFrames(const int16_t wheels[4])
 {
     for (uint8_t group = 0U; group < 2U; group++)
     {
@@ -441,12 +448,15 @@ static void M2006_SendFrames(void)
             const uint8_t esc_id = (uint8_t)((group * 4U) + slot + 1U);
             const M2006_Motor_t *motor = &s_m2006_bus.motors[esc_id - 1U];
 
-            if (!motor->present)
+            if (motor->present)
             {
-                continue;
+                M2006_WriteCommand((uint16_t)motor->current_command_raw, data, slot);
             }
-
-            M2006_WriteCommand(motor, data, slot);
+            else if (wheels && esc_id >= 4U && esc_id <= 7U)
+            {
+                M2006_WriteCommand((uint16_t)wheels[esc_id - 4U], data, slot);
+            }
+            else { continue; }
             any_motor = true;
         }
 
@@ -505,14 +515,16 @@ static void M2006_RxCallback(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t *frame
     }
 
     s_m2006_bus.rx_queue[head] = *frame;
+    s_m2006_bus.rx_ms[head] = HAL_GetTick();
     s_m2006_bus.rx_head = next;
 }
 
-static void M2006_PollQueue(uint32_t now_ms)
+static void M2006_PollQueue(void)
 {
     while (s_m2006_bus.rx_tail != s_m2006_bus.rx_head)
     {
         BSP_CAN_Frame_t frame = s_m2006_bus.rx_queue[s_m2006_bus.rx_tail];
+        const uint32_t rx_ms = s_m2006_bus.rx_ms[s_m2006_bus.rx_tail];
         const uint8_t esc_id = (uint8_t)(frame.id - M2006_FEEDBACK_BASE);
         M2006_Motor_t *motor;
 
@@ -527,7 +539,7 @@ static void M2006_PollQueue(uint32_t now_ms)
 
         if (motor != NULL)
         {
-            M2006_ParseFeedback(motor, frame.data, now_ms);
+            M2006_ParseFeedback(motor, frame.data, rx_ms);
         }
     }
 }
@@ -566,102 +578,125 @@ static void M2006_UpdateOnline(uint32_t now_ms)
 }
 
 /*============================== 配置与初始化 ==============================*/
-static void M2006_BuildConfig(M2006_Config_t *cfg, const M2006_Hardware_t *hardware)
+static bool M2006_BuildConfig(M2006_Config_t *cfg, const M2006_Hardware_t *hardware)
 {
     memset(cfg, 0, sizeof(*cfg));
 
-    cfg->esc_id                 = hardware->esc_id;
-    cfg->direction              = hardware->direction;
-    cfg->gear_ratio             = M2006_GEAR_RATIO;
-    cfg->torque_const_nm_per_a  = M2006_TORQUE_CONST_NM_PER_A;
-    cfg->mm_per_output_rev      = M2006_MM_PER_OUTPUT_REV;
-    cfg->esc_type               = (uint8_t)M2006_ESC_TYPE;
-    cfg->current_limit_a        = M2006_CURRENT_LIMIT_A;
-    cfg->speed_limit_rad_s      = M2006_SPEED_LIMIT_RAD_S;
-    cfg->position_limit_enabled = (M2006_POSITION_LIMIT_ENABLE != 0U);
-    cfg->position_min_rev       = M2006_POSITION_MIN_REV;
-    cfg->position_max_rev       = M2006_POSITION_MAX_REV;
-    cfg->position_deadband_rev  = M2006_POSITION_DEADBAND_REV;
-    cfg->angle_deadband_rad     = M2006_ANGLE_DEADBAND_RAD;
-    cfg->offline_timeout_ms     = M2006_OFFLINE_TIMEOUT_MS;
-    cfg->default_mode           = (M2006_Mode_e)M2006_DEFAULT_MODE;
-    cfg->start_enabled          = (M2006_START_ENABLED != 0U);
+    cfg->esc_id                = hardware->esc_id;
+    cfg->direction             = hardware->direction;
+    cfg->gear_ratio            = M2006_GEAR_RATIO;
+    cfg->torque_const_nm_per_a = M2006_TORQUE_CONST_NM_PER_A;
+    cfg->esc_type              = (uint8_t)M2006_ESC_TYPE;
+    cfg->offline_timeout_ms    = M2006_OFFLINE_TIMEOUT_MS;
+    cfg->speed_kp              = M2006_SPEED_KP;
+    cfg->speed_ki              = M2006_SPEED_KI;
+    cfg->speed_kd              = M2006_SPEED_KD;
+
+    switch (hardware->role)
+    {
+        case M2006_ROLE_ANGLE:
+            cfg->gear_ratio             = M2006_ANGLE_GEAR_RATIO;
+            cfg->default_mode           = M2006_ANGLE_DEFAULT_MODE;
+            cfg->start_enabled          = (M2006_ANGLE_START_ENABLED != 0U);
+            cfg->current_limit_a        = M2006_ANGLE_CURRENT_LIMIT_A;
+            cfg->speed_limit_rad_s      = M2006_ANGLE_SPEED_LIMIT_RAD_S;
+            cfg->positive_position_limit_rad_s = M2006_ANGLE_SPEED_LIMIT_RAD_S;
+            cfg->mm_per_output_rev      = M2006_ANGLE_MM_PER_OUTPUT_REV;
+            cfg->position_limit_enabled = (M2006_ANGLE_POSITION_LIMIT_ENABLE != 0U);
+            cfg->position_min_rev       = M2006_ANGLE_POSITION_MIN_REV;
+            cfg->position_max_rev       = M2006_ANGLE_POSITION_MAX_REV;
+            cfg->position_deadband_rev  = M2006_ANGLE_POSITION_DEADBAND_REV;
+            cfg->angle_deadband_rad     = M2006_ANGLE_DEADBAND_RAD;
+            cfg->position_kp            = M2006_ANGLE_POSITION_KP;
+            cfg->position_ki            = M2006_ANGLE_POSITION_KI;
+            cfg->position_kd            = M2006_ANGLE_POSITION_KD;
+            cfg->angle_kp               = M2006_ANGLE_KP;
+            cfg->angle_ki               = M2006_ANGLE_KI;
+            cfg->angle_kd               = M2006_ANGLE_KD;
+            break;
+
+        case M2006_ROLE_GRIPPER:
+            cfg->default_mode           = M2006_GRIPPER_DEFAULT_MODE;
+            cfg->start_enabled          = (M2006_GRIPPER_START_ENABLED != 0U);
+            cfg->current_limit_a        = M2006_GRIPPER_CURRENT_LIMIT_A;
+            cfg->speed_limit_rad_s      = M2006_GRIPPER_SPEED_LIMIT_RAD_S;
+            cfg->positive_position_limit_rad_s = M2006_GRIPPER_CLOSE_MAX_RAD_S;
+            cfg->mm_per_output_rev      = M2006_GRIPPER_MM_PER_OUTPUT_REV;
+            cfg->position_limit_enabled = (M2006_GRIPPER_POSITION_LIMIT_ENABLE != 0U);
+            cfg->position_min_rev       = M2006_GRIPPER_POSITION_MIN_REV;
+            cfg->position_max_rev       = M2006_GRIPPER_POSITION_MAX_REV;
+            cfg->position_deadband_rev  = M2006_GRIPPER_POSITION_DEADBAND_REV;
+            cfg->angle_deadband_rad     = M2006_GRIPPER_ANGLE_DEADBAND_RAD;
+            cfg->position_kp            = M2006_GRIPPER_POSITION_KP;
+            cfg->position_ki            = M2006_GRIPPER_POSITION_KI;
+            cfg->position_kd            = M2006_GRIPPER_POSITION_KD;
+            cfg->angle_kp               = M2006_GRIPPER_ANGLE_KP;
+            cfg->angle_ki               = M2006_GRIPPER_ANGLE_KI;
+            cfg->angle_kd               = M2006_GRIPPER_ANGLE_KD;
+            break;
+
+        case M2006_ROLE_EXTENSION:
+            cfg->esc_type               = 1U;
+            cfg->gear_ratio             = M3508_GEAR_RATIO;
+            cfg->torque_const_nm_per_a  = M3508_TORQUE_CONST_NM_PER_A;
+            cfg->mm_per_output_rev      = M3508_MM_PER_OUTPUT_REV;
+            cfg->default_mode           = M2006_MODE_SPEED;
+            cfg->current_limit_a        = M3508_CURRENT_LIMIT_A;
+            cfg->speed_limit_rad_s      = M3508_SPEED_LIMIT_RAD_S;
+            cfg->positive_position_limit_rad_s = M3508_SPEED_LIMIT_RAD_S;
+            cfg->position_deadband_rev  = M3508_POSITION_DEADBAND_MM / M3508_MM_PER_OUTPUT_REV;
+            cfg->position_kp            = M3508_POSITION_KP;
+            cfg->speed_kp               = M3508_SPEED_KP;
+            cfg->speed_ki               = M3508_SPEED_KI;
+            cfg->speed_kd               = 0.0f;
+            cfg->offline_timeout_ms     = M3508_OFFLINE_TIMEOUT_MS;
+            break;
+
+        default:
+            return false;
+    }
+    return true;
 }
 
-static M2006_Status_e M2006_ValidateConfig(const M2006_Config_t *cfg)
+static bool M2006_Nonnegative(float value)
 {
-    const float raw_per_amp = M2006_RawPerAmp(cfg->esc_type);
-    const float raw_limit = (float)M2006_RawCurrentMax(cfg->esc_type);
+    return M2006_IsFinite(value) && value >= 0.0f;
+}
 
-    if ((cfg->esc_id < 1U) || (cfg->esc_id > M2006_MAX_MOTORS))
+static bool M2006_GainsValid(float kp, float ki, float kd)
+{
+    return M2006_Nonnegative(kp) && M2006_Nonnegative(ki) && M2006_Nonnegative(kd);
+}
+
+/* 三种角色共用校验。ID 已登记、量程不匹配或参数非法都拒绝初始化。 */
+static bool M2006_ConfigValid(const M2006_Config_t *cfg)
+{
+    if (cfg->esc_id < 1U || cfg->esc_id > M2006_MAX_MOTORS || M2006_FindMotor(cfg->esc_id) ||
+        (cfg->direction != 1 && cfg->direction != -1) || cfg->esc_type > 1U ||
+        cfg->default_mode > M2006_MODE_ANGLE || cfg->offline_timeout_ms == 0U)
     {
-        return M2006_ERR_PARAM;
+        return false;
     }
 
-    if ((cfg->direction != 1) && (cfg->direction != -1))
+    const float max_a = (float)M2006_RawCurrentMax(cfg->esc_type) / M2006_RawPerAmp(cfg->esc_type);
+    if (!M2006_IsFinite(cfg->gear_ratio) || cfg->gear_ratio <= 0.0f ||
+        !M2006_Nonnegative(cfg->torque_const_nm_per_a) || !M2006_Nonnegative(cfg->mm_per_output_rev) ||
+        !M2006_IsFinite(cfg->current_limit_a) || cfg->current_limit_a <= 0.0f || cfg->current_limit_a > max_a ||
+        !M2006_IsFinite(cfg->speed_limit_rad_s) || cfg->speed_limit_rad_s <= 0.0f ||
+        !M2006_IsFinite(cfg->positive_position_limit_rad_s) || cfg->positive_position_limit_rad_s < cfg->speed_limit_rad_s)
     {
-        return M2006_ERR_PARAM;
+        return false;
     }
 
-    if (cfg->esc_type > 1U)
+    if (cfg->position_limit_enabled && (!M2006_IsFinite(cfg->position_min_rev) ||
+        !M2006_IsFinite(cfg->position_max_rev) || cfg->position_min_rev >= cfg->position_max_rev))
     {
-        return M2006_ERR_PARAM;
+        return false;
     }
-
-    if ((!M2006_IsFinite(cfg->gear_ratio)) || (cfg->gear_ratio <= 0.0f))
-    {
-        return M2006_ERR_PARAM;
-    }
-
-    if ((!M2006_IsFinite(cfg->torque_const_nm_per_a)) || (cfg->torque_const_nm_per_a < 0.0f))
-    {
-        return M2006_ERR_PARAM;
-    }
-
-    if ((!M2006_IsFinite(cfg->mm_per_output_rev)) || (cfg->mm_per_output_rev < 0.0f))
-    {
-        return M2006_ERR_PARAM;
-    }
-
-    if ((!M2006_IsFinite(cfg->current_limit_a)) || (cfg->current_limit_a <= 0.0f) ||
-        (cfg->current_limit_a > (raw_limit / raw_per_amp)))
-    {
-        return M2006_ERR_PARAM;
-    }
-
-    if ((!M2006_IsFinite(cfg->speed_limit_rad_s)) || (cfg->speed_limit_rad_s <= 0.0f))
-    {
-        return M2006_ERR_PARAM;
-    }
-
-    if (cfg->position_limit_enabled &&
-        ((!M2006_IsFinite(cfg->position_min_rev)) || (!M2006_IsFinite(cfg->position_max_rev)) ||
-         (!(cfg->position_min_rev < cfg->position_max_rev))))
-    {
-        return M2006_ERR_PARAM;
-    }
-
-    if ((!M2006_IsFinite(cfg->position_deadband_rev)) || (cfg->position_deadband_rev < 0.0f))
-    {
-        return M2006_ERR_PARAM;
-    }
-
-    if ((!M2006_IsFinite(cfg->angle_deadband_rad)) || (cfg->angle_deadband_rad < 0.0f))
-    {
-        return M2006_ERR_PARAM;
-    }
-
-    if (cfg->offline_timeout_ms == 0U)
-    {
-        return M2006_ERR_PARAM;
-    }
-
-    if (cfg->default_mode > M2006_MODE_ANGLE)
-    {
-        return M2006_ERR_PARAM;
-    }
-
-    return M2006_OK;
+    return M2006_Nonnegative(cfg->position_deadband_rev) && M2006_Nonnegative(cfg->angle_deadband_rad) &&
+           M2006_GainsValid(cfg->speed_kp, cfg->speed_ki, cfg->speed_kd) &&
+           M2006_GainsValid(cfg->position_kp, cfg->position_ki, cfg->position_kd) &&
+           M2006_GainsValid(cfg->angle_kp, cfg->angle_ki, cfg->angle_kd);
 }
 
 static void M2006_RuntimeInit(M2006_Motor_t *motor, const M2006_Config_t *cfg)
@@ -669,6 +704,7 @@ static void M2006_RuntimeInit(M2006_Motor_t *motor, const M2006_Config_t *cfg)
     memset(motor, 0, sizeof(*motor));
 
     motor->cfg = *cfg;
+    motor->position_speed_scale = 1.0f;
     motor->present = true;
     motor->mode = cfg->default_mode;
     motor->enabled = cfg->start_enabled;
@@ -677,19 +713,19 @@ static void M2006_RuntimeInit(M2006_Motor_t *motor, const M2006_Config_t *cfg)
 
     PID_Init(&motor->speed_pid,
              PID_SPEED,
-             M2006_SPEED_KP, M2006_SPEED_KI, M2006_SPEED_KD,
+             cfg->speed_kp, cfg->speed_ki, cfg->speed_kd,
              cfg->current_limit_a,
              cfg->current_limit_a);
 
     PID_Init(&motor->position_pid,
              PID_POSITION,
-             M2006_POSITION_KP, M2006_POSITION_KI, M2006_POSITION_KD,
+             cfg->position_kp, cfg->position_ki, cfg->position_kd,
              cfg->speed_limit_rad_s,
              cfg->speed_limit_rad_s);
 
     PID_Init(&motor->angle_pid,
              PID_POSITION,
-             M2006_ANGLE_KP, M2006_ANGLE_KI, M2006_ANGLE_KD,
+             cfg->angle_kp, cfg->angle_ki, cfg->angle_kd,
              cfg->speed_limit_rad_s,
              cfg->speed_limit_rad_s);
 }
@@ -699,7 +735,6 @@ M2006_Status_e M2006_Init(void)
 {
     const uint8_t hardware_count = (uint8_t)(sizeof(s_m2006_hardware) /
                                              sizeof(s_m2006_hardware[0]));
-    bool used[M2006_MAX_MOTORS + 1U] = {false};
 
     memset(&s_m2006_bus, 0, sizeof(s_m2006_bus));
     s_m2006_bus.can_bus = (BSP_CAN_Bus_e)M2006_CAN_BUS_INDEX;
@@ -707,22 +742,10 @@ M2006_Status_e M2006_Init(void)
     for (uint8_t index = 0U; index < hardware_count; index++)
     {
         M2006_Config_t cfg;
-        M2006_Status_e status;
-
-        M2006_BuildConfig(&cfg, &s_m2006_hardware[index]);
-        status = M2006_ValidateConfig(&cfg);
-
-        if (status != M2006_OK)
-        {
-            return status;
-        }
-
-        if (used[cfg.esc_id])
+        if (!M2006_BuildConfig(&cfg, &s_m2006_hardware[index]) || !M2006_ConfigValid(&cfg))
         {
             return M2006_ERR_PARAM;
         }
-
-        used[cfg.esc_id] = true;
         M2006_RuntimeInit(&s_m2006_bus.motors[cfg.esc_id - 1U], &cfg);
     }
 
@@ -740,17 +763,18 @@ M2006_Status_e M2006_Init(void)
 
 void M2006_Update(void)
 {
-    uint32_t now_ms;
+    M2006_UpdateWithWheels(NULL);
+}
 
+void M2006_UpdateWithWheels(const int16_t wheels[4])
+{
     if (!s_m2006_bus.initialized)
     {
         return;
     }
 
-    now_ms = HAL_GetTick();
-
-    M2006_PollQueue(now_ms);
-    M2006_UpdateOnline(now_ms);
+    M2006_PollQueue();
+    M2006_UpdateOnline(HAL_GetTick());
 
     for (uint8_t index = 0U; index < M2006_MAX_MOTORS; index++)
     {
@@ -762,12 +786,40 @@ void M2006_Update(void)
         }
     }
 
-    M2006_SendFrames();
+    M2006_SendFrames(wheels);
 }
 
 uint8_t M2006_GetMotorCount(void)
 {
     return s_m2006_bus.initialized ? s_m2006_bus.motor_count : 0U;
+}
+
+/* 按登记顺序返回第 index 台电机的 ESC ID，用于遍历失能/上报；越界返回 0。 */
+uint8_t M2006_GetEscIdAt(uint8_t index)
+{
+    uint8_t seen = 0U;
+
+    if ((!s_m2006_bus.initialized) || (index >= s_m2006_bus.motor_count))
+    {
+        return 0U;
+    }
+
+    for (uint8_t esc_id = 1U; esc_id <= M2006_MAX_MOTORS; esc_id++)
+    {
+        if (!s_m2006_bus.motors[esc_id - 1U].present)
+        {
+            continue;
+        }
+
+        if (seen == index)
+        {
+            return esc_id;
+        }
+
+        seen++;
+    }
+
+    return 0U;
 }
 
 uint32_t M2006_GetRxOverflow(void)
@@ -809,7 +861,8 @@ static M2006_Status_e M2006_SetTargetInternal(M2006_Motor_t *motor, float target
             return M2006_ERR_STATE;
     }
 
-    if (value == motor->target)
+    motor->position_speed_scale = 1.0f;
+    if (value == motor->target && motor->mode != M2006_MODE_ANGLE)
     {
         return M2006_OK;
     }
@@ -905,6 +958,36 @@ M2006_Status_e M2006_SetPositionRev(uint8_t esc_id, float position_rev)
     return M2006_SetModeAndTarget(esc_id, M2006_MODE_POSITION, position_rev);
 }
 
+M2006_Status_e M2006_SetPositionRevScaled(uint8_t esc_id, float position_rev, float scale)
+{
+    if (!M2006_IsFinite(scale) || scale <= 0.0f) { return M2006_ERR_PARAM; }
+    M2006_Status_e rc = M2006_SetPositionRev(esc_id, position_rev);
+    if (rc == M2006_OK) { M2006_FindMotor(esc_id)->position_speed_scale = scale; }
+    return rc;
+}
+
+M2006_Status_e M2006_HoldPosition(uint8_t esc_id, float preload_a)
+{
+    M2006_Motor_t *motor = M2006_FindMotor(esc_id);
+    if (motor == NULL) { return M2006_ERR_NOT_FOUND; }
+    if (!s_m2006_bus.initialized || !motor->enabled || motor->mode != M2006_MODE_POSITION)
+    {
+        return M2006_ERR_STATE;
+    }
+    if (!motor->online || !motor->has_feedback) { return M2006_ERR_NO_FEEDBACK; }
+    if (!M2006_IsFinite(preload_a)) { return M2006_ERR_PARAM; }
+    if (motor->cfg.position_limit_enabled &&
+        (motor->position_rev <= motor->cfg.position_min_rev || motor->position_rev >= motor->cfg.position_max_rev))
+    {
+        return M2006_ERR_STATE;
+    }
+
+    M2006_ResetControl(motor, true);
+    const float limit = motor->speed_pid.max_iout;
+    motor->speed_pid.iout = M2006_Clamp(preload_a, -limit, limit);
+    return M2006_OK;
+}
+
 M2006_Status_e M2006_SetLinearMm(uint8_t esc_id, float position_mm)
 {
     M2006_Motor_t *motor;
@@ -933,6 +1016,31 @@ M2006_Status_e M2006_SetLinearMm(uint8_t esc_id, float position_mm)
 M2006_Status_e M2006_SetAngleRad(uint8_t esc_id, float angle_rad)
 {
     return M2006_SetModeAndTarget(esc_id, M2006_MODE_ANGLE, angle_rad);
+}
+
+M2006_Status_e M2006_AddAngleRad(uint8_t esc_id, float delta_rad)
+{
+    M2006_Motor_t *motor = M2006_FindMotor(esc_id);
+    if (!s_m2006_bus.initialized) { return M2006_ERR_STATE; }
+    if (motor == NULL) { return M2006_ERR_NOT_FOUND; }
+    if (!motor->online || !motor->has_feedback) { return M2006_ERR_NO_FEEDBACK; }
+    if (!motor->enabled || motor->mode != M2006_MODE_ANGLE) { return M2006_ERR_STATE; }
+
+    const float target = motor->angle_target_cont_rad + delta_rad;
+    if (!M2006_IsFinite(target)) { return M2006_ERR_PARAM; }
+
+    /* 仅折回对外显示的单圈角，闭环目标保留符号，避免连按 180° 时走反向。 */
+    motor->angle_target_cont_rad = target;
+    motor->target = M2006_WrapPi(target);
+    return M2006_OK;
+}
+
+M2006_Status_e M2006_AddAngleCounts(uint8_t esc_id, int32_t counts)
+{
+    const M2006_Motor_t *motor = M2006_FindMotor(esc_id);
+    if (motor == NULL) { return M2006_ERR_NOT_FOUND; }
+    /* 指令与反馈使用同一单位，标定的计数差不受减速比设置影响。 */
+    return M2006_AddAngleRad(esc_id, M2006_CountsToRev(motor, counts) * M2006_TWO_PI);
 }
 
 M2006_Status_e M2006_SetEnabled(uint8_t esc_id, bool enabled)
@@ -1011,6 +1119,7 @@ M2006_Status_e M2006_GetState(uint8_t esc_id, M2006_State_t *state)
     state->online              = motor->online;
     state->enabled             = motor->enabled;
     state->has_feedback        = motor->has_feedback;
+    state->raw_angle           = motor->raw_angle;
     state->mode                = motor->mode;
     state->target              = motor->target;
     state->position_rev        = motor->position_rev;
@@ -1019,6 +1128,10 @@ M2006_Status_e M2006_GetState(uint8_t esc_id, M2006_State_t *state)
                                      ? (motor->position_rev * motor->cfg.mm_per_output_rev)
                                      : 0.0f;
     state->angle_rad           = motor->angle_rad;
+    if (motor->mode == M2006_MODE_ANGLE)
+    {
+        state->angle_error_rad = motor->angle_target_cont_rad - motor->position_rev * M2006_TWO_PI;
+    }
     state->speed_rad_s         = motor->speed_rad_s;
     state->current_a           = motor->current_a;
     state->torque_nm           = motor->current_a * motor->cfg.torque_const_nm_per_a;

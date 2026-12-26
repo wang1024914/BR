@@ -54,6 +54,8 @@
 /* FreeRTOS 移植层：异常入口在 port.c 里，这里只做转发。
  * 放在 USER CODE 段内，CubeMX 重新生成代码时不会被删除。 */
 #ifdef BR_START_FREERTOS
+void SVC_Handler(void) __attribute__((naked));
+void PendSV_Handler(void) __attribute__((naked));
 extern void vPortSVCHandler(void);
 extern void xPortPendSVHandler(void);
 extern void xPortSysTickHandler(void);
@@ -157,7 +159,7 @@ void SVC_Handler(void)
 {
   /* USER CODE BEGIN SVCall_IRQn 0 */
 #ifdef BR_START_FREERTOS
-  vPortSVCHandler();
+  __asm volatile ("b vPortSVCHandler");
 #endif
   /* USER CODE END SVCall_IRQn 0 */
   /* USER CODE BEGIN SVCall_IRQn 1 */
@@ -185,7 +187,7 @@ void PendSV_Handler(void)
 {
   /* USER CODE BEGIN PendSV_IRQn 0 */
 #ifdef BR_START_FREERTOS
-  xPortPendSVHandler();
+  __asm volatile ("b xPortPendSVHandler");
 #endif
   /* USER CODE END PendSV_IRQn 0 */
   /* USER CODE BEGIN PendSV_IRQn 1 */

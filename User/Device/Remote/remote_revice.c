@@ -1,4 +1,5 @@
 #include "remote_revice.h"
+#include "Gripper_config.h"
 
 #define RC_RX_BUF_SIZE                   64U                    //64字节大小缓冲区接收CRSF数据流
 
@@ -10,15 +11,17 @@
 #define CRSF_CRC_POLY                    0xD5U                  //CRC多项式
 
 static uint8_t rx_buff[RC_RX_BUF_SIZE];                         //DMA原始接收缓冲区
-static uint8_t rx_parse_buff[RC_RX_BUF_SIZE];                   //解析缓冲区，处理DMA回绕情况
 static uint16_t rx_dma_position;                                //记录处理到的DMA缓冲区位置
-static uint8_t rc_rx_started;                                   //接收状态标志
+static volatile uint8_t rc_rx_started;                                   //接收状态标志
 
 static uint8_t crsf_frame[CRSF_MAX_FRAME_SIZE];                 //组装完整CRSF帧的缓冲区
 static uint8_t crsf_index;                                      //记录收到多少字节，下一个字节要写入的位置，达到预期长度后进行解码
 static uint16_t crsf_expected_size;                             //记录预期的CRSF帧长度，收到长度字段后计算得到
 
 volatile ELRS_t Elrs;
+volatile uint8_t Elrs_CPressed;
+volatile uint32_t Elrs_FrameCount;
+volatile uint32_t Elrs_LastFrameMs;
 
 /*-----------------------------------------------------启动接收DMA，UART出错后重新挂载DMA------------------------------------------------*/
 static void RC_Start_DMA(void)
@@ -33,10 +36,7 @@ static void RC_Start_DMA(void)
     
     if (HAL_UARTEx_ReceiveToIdle_DMA(&huart7, rx_buff, sizeof(rx_buff)) == HAL_OK)
     {
-        if (huart7.hdmarx != NULL)
-        {
-            __HAL_DMA_DISABLE_IT(huart7.hdmarx, DMA_IT_HT);
-        }
+        /* 保留半传输事件，连续数据即使没有 IDLE 也能分段处理。 */
         rc_rx_started = 1U;
     }
     else
@@ -98,6 +98,17 @@ static void RC_Frame_Analysis(const uint8_t *data_buff)
         return;
     }
 
+    uint8_t crc = 0U;
+    for (unsigned i = 2; i < CRSF_RC_FRAME_SIZE - 1U; ++i)
+    {
+        crc ^= data_buff[i];
+        for (unsigned bit = 0; bit < 8; ++bit)
+        {
+            crc = (uint8_t)((crc << 1) ^ ((crc & 0x80U) ? CRSF_CRC_POLY : 0U));
+        }
+    }
+    if (crc != data_buff[CRSF_RC_FRAME_SIZE - 1U]) { return; }
+
     channels[0] = (int16_t)(((data_buff[3] >> 0) | (data_buff[4] << 8)) & 0x07FFU);
     channels[1] = (int16_t)(((data_buff[4] >> 3) | (data_buff[5] << 5)) & 0x07FFU);
     channels[2] = (int16_t)(((data_buff[5] >> 6) | (data_buff[6] << 2) | (data_buff[7] << 10)) & 0x07FFU);
@@ -118,10 +129,13 @@ static void RC_Frame_Analysis(const uint8_t *data_buff)
     channels[9] -= 992;
     channels[11] -= 992;
 
+    /* 通道 9（ch[8]）是自复位按键：CRSF 原始 172/1811 归一化到 -100/+100。
+     * 不能走 RC_Gear_Change，否则会变成 1/2/3，丢掉“按下→松开”的边沿。 */
+    channels[8] = (int16_t)(((int32_t)channels[8] - 992) * 100 / 820);
+
     RC_Gear_Change(&channels[5]);
     RC_Gear_Change(&channels[6]);
     RC_Gear_Change(&channels[7]);
-    RC_Gear_Change(&channels[8]);
 
     RC_Dead_Zone(&channels[0]);
     RC_Dead_Zone(&channels[1]);
@@ -131,10 +145,27 @@ static void RC_Frame_Analysis(const uint8_t *data_buff)
     RC_Key_Change(&channels[4]);
     RC_Key_Change(&channels[10]);
 
-    for (uint8_t index = 0U; index < 16U; index++)
+    /* 同一批 DMA 数据里按下后又松开，也保留一次按下事件。 */
+    if (channels[5] != Elrs.E || channels[6] != Elrs.F) { Elrs_CPressed = 0U; }
+    if (channels[8] > SKY_RC_ACTION_PRESSED_THRESHOLD && Elrs.C <= SKY_RC_ACTION_PRESSED_THRESHOLD)
+    {
+        Elrs_CPressed = 1U;
+    }
+
+    /* 本工程只解析前 12 个通道，ch[12..15] 预留并清零，
+     * 否则上层会读到栈上的随机值。 */
+    for (uint8_t index = 0U; index < 12U; index++)
     {
         Elrs.ch[index] = channels[index];
     }
+
+    for (uint8_t index = 12U; index < 16U; index++)
+    {
+        Elrs.ch[index] = 0;
+    }
+
+    Elrs_FrameCount++;
+    Elrs_LastFrameMs = HAL_GetTick();
 }
 
 /*---------------------------------------------------按字节寻找帧头、读取长度并组装完整 CRSF 帧---------------------------------------------*/
@@ -178,33 +209,16 @@ static void RC_Process_RxBuffer(const uint8_t *data, uint16_t len)
 /*------------------------------------------------------------------中断处理----------------------------------------------------------------*/
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t size)
 {
-    uint16_t received = 0U;
-    if (huart->Instance != UART7)
-    {
-        return;
-    }
-    if (size > RC_RX_BUF_SIZE)
-    {
-        size = RC_RX_BUF_SIZE;
-    }
-    if (size > rx_dma_position)//没回绕
-    {
-        received = size - rx_dma_position;
-        memcpy(rx_parse_buff, &rx_buff[rx_dma_position], received);
-    }
-    else if (size < rx_dma_position)//回绕
-    {
-        uint16_t tail_length = RC_RX_BUF_SIZE - rx_dma_position;
-        memcpy(rx_parse_buff, &rx_buff[rx_dma_position], tail_length);
-        memcpy(&rx_parse_buff[tail_length], rx_buff, size);
-        received = tail_length + size;
-    }
-    rx_dma_position = (size == RC_RX_BUF_SIZE) ? 0U : size;
+    if (huart->Instance != UART7 || size > RC_RX_BUF_SIZE || size == rx_dma_position) { return; }
 
-    if (received > 0U)
+    /* TC 和 IDLE 可能同时报告 64。保留末尾位置，直到真实回绕。 */
+    if (size < rx_dma_position)
     {
-        RC_Process_RxBuffer(rx_parse_buff, received);
+        RC_Process_RxBuffer(rx_buff + rx_dma_position, RC_RX_BUF_SIZE - rx_dma_position);
+        rx_dma_position = 0U;
     }
+    RC_Process_RxBuffer(rx_buff + rx_dma_position, size - rx_dma_position);
+    rx_dma_position = size;
 }
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)

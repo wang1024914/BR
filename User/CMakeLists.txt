@@ -9,9 +9,15 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 
     BSP/bsp_can.c
     Control/Chassis_lift.c
+    Control/Sky_extension.c
+    Control/Sky_gripper.c
+    Control/Sky_lift.c
+    Control/Sky_pickup.c
 
     Device/Motor/dji_motor.c
     Device/Motor/dm_motor.c
+    Device/Motor/dm4310_v12.c
+    Device/Motor/dm4340p.c
     Device/Motor/m2006.c
     Device/Motor/rs02_motor.c
 

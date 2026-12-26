@@ -1,5 +1,7 @@
 #include "dm_motor.h"
 
+#include "Motor_config.h"
+
 /*HAL_Delay只保留在DM驱动内部，用于满足连续写寄存器之间的时间间隔，不暴露到dm_motor.h*/
 extern void HAL_Delay(uint32_t Delay);
 
@@ -388,11 +390,16 @@ void DM_Clear_Error(BSP_CAN_Bus_e can_bus, uint8_t mode, uint32_t ID)
 /*---------------------------------------------------------------DM电机接收回调---------------------------------------------------------------*/
 static void DM_Motor_CAN_RxCallback(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t *receive_message)
 {
-    (void)can_bus;
-
     if ((receive_message == NULL) ||
         (receive_message->id != DMReturn_ID) ||
         (receive_message->length != 8U))
+    {
+        return;
+    }
+
+    /* CAN1 的 DM-J4310-2EC V1.2 由独立驱动解析，ID 3 不再误归类为旧表中的 4340P2。 */
+    if ((can_bus == BSP_CAN_BUS_1) &&
+        ((receive_message->data[0] & 0x0FU) == (DM4310_V12_ESC_ID & 0x0FU)))
     {
         return;
     }

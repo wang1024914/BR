@@ -5,6 +5,8 @@
 #include "board_config.h"
 #include "m2006.h"
 #include "Chassis_lift.h"
+#include "dm4310_v12.h"
+#include "Sky_gripper.h"
 #include "remote_revice.h"
 
 /*
@@ -26,7 +28,7 @@ static void StartTask(void *pvParameters);
 TaskHandle_t debug_task_handle;
 static void DebugTask(void *pvParameters);
 
-#define MOTOR_TASK_STACK       256U
+#define MOTOR_TASK_STACK       512U
 #define MOTOR_TASK_PRIORITY    4U
 #define MOTOR_TASK_PERIOD_MS   1U
 TaskHandle_t motor_task_handle;
@@ -122,7 +124,9 @@ static void MotorTask(void *pvParameters)
     for (;;)
     {
         M2006_Update();
+        DM4310_V12_Update();
         Chassis_Lift_Update();
+        Sky_Gripper_Update();
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(MOTOR_TASK_PERIOD_MS));
     }
 }

@@ -3,6 +3,12 @@
 RoboCon BR 主控固件，STM32H723VGTx + FreeRTOS，STM32CubeMX 生成底层 + CMake 构建。
 工程骨架与 [2027Robocon/R1](../2027Robocon/R1) 保持一致，两边代码可以互相搬迁。
 
+## 天空夹爪
+
+**上电后收到 CAN2 ID3 反馈即可自动前伸寻端，无需按遥控器。** PC13、PC14 均为低电平，电机独立供电。首次升降前底盘四角须在机械最低位。
+
+[遥控器操作](Doc/BR%20遥控器控制手册.md) · [CAN2 行走接口](Doc/BR%20工程说明.md#can2-行走接口)
+
 ## 构建
 
 在 `BR` 目录运行以下命令。PATH 需要包含 CMake 3.22+、Ninja 和 ARM GCC 工具链
