@@ -42,7 +42,9 @@ void Chassis_Control_Update(void)
             continue;
         }
 
-        motor->target_speed = (int16_t)(wheel_mm_s[index] * rpm_per_mm_s * (float)chassis_config.wheel_dir[index]);
+        motor->target_speed = (int16_t)(wheel_mm_s[index] * rpm_per_mm_s *
+                                        (float)chassis_config.wheel_dir[index] *
+                                        chassis_config.wheel_scale[index]);
         motors[count] = motor;
         count++;
     }

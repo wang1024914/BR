@@ -27,6 +27,7 @@ typedef struct
     float gear_ratio;                   // 电机减速比；3508 标配 19
     int8_t wheel_dir[4];                // 轮序 LF/RF/LB/RB 的 1/-1 方向；某个轮反了只改对应项
     uint8_t motor_id[4];                // 轮序 LF/RF/LB/RB 的 3508 电调 ID，0 表示未接
+    float wheel_scale[4];               // 轮序 LF/RF/LB/RB 的速度补偿系数；1.0 不补偿，>1 提高该轮目标转速，按实测满杆转速比例标定
 } chassis_config_t;
 
 extern const chassis_config_t chassis_config;

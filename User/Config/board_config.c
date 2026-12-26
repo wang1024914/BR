@@ -10,4 +10,5 @@ const chassis_config_t chassis_config =
     .wheel_dir    = {1, -1, 1, -1},
 
     .motor_id     = {4, 6, 7, 5},
+    .wheel_scale  = {1.06f, 1.0f, 1.0f, 1.0f},
 };
