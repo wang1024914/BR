@@ -5,7 +5,7 @@
  * 高度单位 mm，0 = 底盘最低位（升降机构上的打印件顶住底盘铝架处）。
  * RS02 ID 与角位：1=右前(RF)，2=右后(RB)，3=左后(LB)，4=左前(LF)。
  * 前组 = 4(LF)、1(RF)；后组 = 3(LB)、2(RB)。
- * 上升顺序：前支撑 → 抬前轮 → 前移 → 后支撑 → 抬后轮 → 后移。
+ * 上升顺序：前支撑 → 抬前轮 → 前移 → 抬后轮 → 后支撑 → 后移。
  * 下降顺序：上升的逆序，倒车从 L2 退回 L1。 */
 
 typedef enum
@@ -15,14 +15,14 @@ typedef enum
     CLIMB_FRONT_SUPPORT,   /* 前支撑：四组升到 L2 高度，前支撑杆落到 L2 顶面 */
     CLIMB_LIFT_FRONT,      /* 抬前轮：前组下降，前支撑杆撑住底盘，前轮离地 */
     CLIMB_FORWARD,         /* 前移：前进到前轮落到 L2 */
-    CLIMB_REAR_SUPPORT,    /* 后支撑：继续前进到后支撑杆落到 L2 顶面 */
     CLIMB_LIFT_REAR,       /* 抬后轮：后组下降，后支撑杆撑住底盘，后轮离地 */
+    CLIMB_REAR_SUPPORT,    /* 后支撑：继续前进到后支撑杆落到 L2 顶面 */
     CLIMB_ADVANCE_REAR,    /* 后移：前进到后轮落到 L2 */
     CLIMB_DONE,            /* 上升完成 */
     /* 下降 L2→L1（上升的逆序） */
     CLIMB_DOWN_EDGE,       /* 倒车到后轮出 L2 边 */
-    CLIMB_DOWN_REAR_LOWER, /* 后组下降，后轮下到 L1 高度 */
     CLIMB_DOWN_REAR_DRIVE, /* 倒车，后轮落到 L1 */
+    CLIMB_DOWN_REAR_LOWER, /* 后组下降，后轮下到 L1 高度 */
     CLIMB_DOWN_FRONT_DRIVE,/* 倒车到前轮出 L2 边 */
     CLIMB_DOWN_FRONT_LOWER,/* 前组下降，前轮下到 L1 高度 */
     CLIMB_DOWN_LOWER,      /* 四组回最低位，底盘落到 L1 */

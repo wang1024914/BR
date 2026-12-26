@@ -64,7 +64,7 @@ int main(void)
 {
     const Climb_Stage_e expected[] = {
         CLIMB_FRONT_SUPPORT, CLIMB_LIFT_FRONT, CLIMB_FORWARD,
-        CLIMB_REAR_SUPPORT, CLIMB_LIFT_REAR, CLIMB_ADVANCE_REAR, CLIMB_DONE
+        CLIMB_LIFT_REAR, CLIMB_REAR_SUPPORT, CLIMB_ADVANCE_REAR, CLIMB_DONE
     };
     Climb_t climb;
     Climb_Action_t action;
@@ -121,13 +121,13 @@ int main(void)
                 Expect_Targets(action.target_mm, 0.0f, 283.0f);
                 expect(action.drive == 1, "前移前进");
                 break;
-            case CLIMB_REAR_SUPPORT:
-                Expect_Targets(action.target_mm, 0.0f, 283.0f);
-                expect(action.drive == 1, "后支撑前进");
-                break;
             case CLIMB_LIFT_REAR:
                 Expect_Targets(action.target_mm, 0.0f, 0.0f);
                 expect(action.drive == 0, "抬后轮不动");
+                break;
+            case CLIMB_REAR_SUPPORT:
+                Expect_Targets(action.target_mm, 0.0f, 0.0f);
+                expect(action.drive == 1, "后支撑前进");
                 break;
             case CLIMB_ADVANCE_REAR:
                 Expect_Targets(action.target_mm, 0.0f, 0.0f);
@@ -162,7 +162,7 @@ int main(void)
     /* 下降：上升的逆序，倒车回 L1 */
     {
         const Climb_Stage_e expected_down[] = {
-            CLIMB_DOWN_EDGE, CLIMB_DOWN_REAR_LOWER, CLIMB_DOWN_REAR_DRIVE,
+            CLIMB_DOWN_EDGE, CLIMB_DOWN_REAR_DRIVE, CLIMB_DOWN_REAR_LOWER,
             CLIMB_DOWN_FRONT_DRIVE, CLIMB_DOWN_FRONT_LOWER, CLIMB_DOWN_LOWER,
             CLIMB_DOWN_DONE
         };
@@ -202,13 +202,13 @@ int main(void)
                     Expect_Targets(action.target_mm, 0.0f, 0.0f);
                     expect(action.drive == -1, "下降倒车出边");
                     break;
+                case CLIMB_DOWN_REAR_DRIVE:
+                    Expect_Targets(action.target_mm, 0.0f, 0.0f);
+                    expect(action.drive == -1, "倒车");
+                    break;
                 case CLIMB_DOWN_REAR_LOWER:
                     Expect_Targets(action.target_mm, 0.0f, 283.0f);
                     expect(action.drive == 0, "后组下降到 L1 高度");
-                    break;
-                case CLIMB_DOWN_REAR_DRIVE:
-                    Expect_Targets(action.target_mm, 0.0f, 283.0f);
-                    expect(action.drive == -1, "后轮落地倒车");
                     break;
                 case CLIMB_DOWN_FRONT_DRIVE:
                     Expect_Targets(action.target_mm, 0.0f, 283.0f);

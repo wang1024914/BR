@@ -81,19 +81,19 @@ void Climb_Update(Climb_t *climb,
             Climb_SetTarget(action->target_mm, CLIMB_WHEEL_MM, CLIMB_SUPPORT_MM);
             action->drive = 1;
             if (drive_done)
-                climb->stage = CLIMB_REAR_SUPPORT;
-            break;
-
-        case CLIMB_REAR_SUPPORT:
-            Climb_SetTarget(action->target_mm, CLIMB_WHEEL_MM, CLIMB_SUPPORT_MM);
-            action->drive = 1;
-            if (drive_done)
                 climb->stage = CLIMB_LIFT_REAR;
             break;
 
         case CLIMB_LIFT_REAR:
             Climb_SetTarget(action->target_mm, CLIMB_WHEEL_MM, CLIMB_WHEEL_MM);
             if (Climb_Reached(height_mm, rear_ids, CLIMB_WHEEL_MM))
+                climb->stage = CLIMB_REAR_SUPPORT;
+            break;
+
+        case CLIMB_REAR_SUPPORT:
+            Climb_SetTarget(action->target_mm, CLIMB_WHEEL_MM, CLIMB_WHEEL_MM);
+            action->drive = 1;
+            if (drive_done)
                 climb->stage = CLIMB_ADVANCE_REAR;
             break;
 
@@ -108,19 +108,19 @@ void Climb_Update(Climb_t *climb,
             Climb_SetTarget(action->target_mm, CLIMB_WHEEL_MM, CLIMB_WHEEL_MM);
             action->drive = -1;
             if (drive_done)
+                climb->stage = CLIMB_DOWN_REAR_DRIVE;
+            break;
+
+        case CLIMB_DOWN_REAR_DRIVE:
+            Climb_SetTarget(action->target_mm, CLIMB_WHEEL_MM, CLIMB_WHEEL_MM);
+            action->drive = -1;
+            if (drive_done)
                 climb->stage = CLIMB_DOWN_REAR_LOWER;
             break;
 
         case CLIMB_DOWN_REAR_LOWER:
             Climb_SetTarget(action->target_mm, CLIMB_WHEEL_MM, CLIMB_SUPPORT_MM);
             if (Climb_Reached(height_mm, rear_ids, CLIMB_SUPPORT_MM))
-                climb->stage = CLIMB_DOWN_REAR_DRIVE;
-            break;
-
-        case CLIMB_DOWN_REAR_DRIVE:
-            Climb_SetTarget(action->target_mm, CLIMB_WHEEL_MM, CLIMB_SUPPORT_MM);
-            action->drive = -1;
-            if (drive_done)
                 climb->stage = CLIMB_DOWN_FRONT_DRIVE;
             break;
 
