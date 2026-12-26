@@ -5,6 +5,8 @@
 #include "dji_motor.h"
 #include "m2006.h"
 #include "Chassis_lift.h"
+#include "climb.h"
+#include "climb_config.h"
 #include "remote_revice.h"
 #include "vofa.h"
 
@@ -55,6 +57,12 @@ static void ChassisTask(void *pvParameters);
 TaskHandle_t vofa_task_handle;
 static void VofaTask(void *pvParameters);
 
+#define CLIMB_TASK_STACK       512U
+#define CLIMB_TASK_PRIORITY    3U
+#define CLIMB_TASK_PERIOD_MS   10U
+TaskHandle_t climb_task_handle;
+static void ClimbTask(void *pvParameters);
+
 #if DEBUG_HEARTBEAT_ENABLE
 #define DEBUG_HEARTBEAT_DIV    (DEBUG_HEARTBEAT_PERIOD_MS / DEBUG_TASK_PERIOD_MS)
 _Static_assert((DEBUG_HEARTBEAT_DIV > 0U),
@@ -84,6 +92,7 @@ static void StartTask(void *pvParameters)
     (void)pvParameters;
 
     Vofa_Init(VOFA_MODE_JUSTFLOAT);
+    Climb_Init();
 
     (void)xTaskCreate(DebugTask,
                       "DebugTask",
@@ -119,6 +128,13 @@ static void StartTask(void *pvParameters)
                       NULL,
                       (UBaseType_t)VOFA_TASK_PRIORITY,
                       &vofa_task_handle);
+
+    (void)xTaskCreate(ClimbTask,
+                      "ClimbTask",
+                      (configSTACK_DEPTH_TYPE)CLIMB_TASK_STACK,
+                      NULL,
+                      (UBaseType_t)CLIMB_TASK_PRIORITY,
+                      &climb_task_handle);
 
     vTaskDelete(NULL);
 }
@@ -266,5 +282,35 @@ void vApplicationMallocFailedHook(void)
 
     for (;;)
     {
+    }
+}
+
+/* 爬升任务：测试用遥控触发，E 拨档 1 上 L2、3 下 L2，A 键停止；正式全自动时改为状态机外部触发。 */
+static void ClimbTask(void *pvParameters)
+{
+    TickType_t last_wake_time = xTaskGetTickCount();
+
+    (void)pvParameters;
+
+    for (;;)
+    {
+        if (Climb_GetStage() == CLIMB_IDLE)
+        {
+            if (Elrs.E == CLIMB_UP_SWITCH_POS)
+            {
+                (void)Climb_Start();
+            }
+            else if (Elrs.E == CLIMB_DOWN_SWITCH_POS)
+            {
+                (void)Climb_StartDown();
+            }
+        }
+        else if (Elrs.A != 0)
+        {
+            Climb_Stop();
+        }
+
+        Climb_Update();
+        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(CLIMB_TASK_PERIOD_MS));
     }
 }

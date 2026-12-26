@@ -9,6 +9,21 @@
 #define CHASSIS_VY_MAX_MM_S     1200.0f                 //横移最大线速度
 #define CHASSIS_WZ_MAX_RAD_S    2.0f                    //最大角速度
 
+static unsigned char auto_drive;
+static float auto_vx_mm_s;
+
+void Chassis_AutoDrive(float vx_mm_s)
+{
+    auto_drive = 1U;
+    auto_vx_mm_s = vx_mm_s;
+}
+
+void Chassis_AutoRelease(void)
+{
+    auto_drive = 0U;
+    auto_vx_mm_s = 0.0f;
+}
+
 /*--------------------------------------------------麦轮底盘控制------------------------------------------------------------*/
 void Chassis_Control_Update(void)
 {
@@ -20,10 +35,20 @@ void Chassis_Control_Update(void)
     DJI_Motor_t *motors[4];
     uint8_t count = 0U;
 
-    // 左摇杆上下为前后、左右为平移，右摇杆左右为自转；ch1 负值左转，ch4 负值左平移
-    vx = (float)Elrs.left_y / CHASSIS_STICK_FULL * CHASSIS_VX_MAX_MM_S;
-    vy = -(float)Elrs.left_x / CHASSIS_STICK_FULL * CHASSIS_VY_MAX_MM_S;
-    wz = -(float)Elrs.right_x / CHASSIS_STICK_FULL * CHASSIS_WZ_MAX_RAD_S;
+    // 爬升流程接管时只给前进/后退速度；否则按遥控摇杆解算
+    if (auto_drive)
+    {
+        vx = auto_vx_mm_s;
+        vy = 0.0f;
+        wz = 0.0f;
+    }
+    else
+    {
+        // 左摇杆上下为前后、左右为平移，右摇杆左右为自转；ch1 负值左转，ch4 负值左平移
+        vx = (float)Elrs.left_y / CHASSIS_STICK_FULL * CHASSIS_VX_MAX_MM_S;
+        vy = -(float)Elrs.left_x / CHASSIS_STICK_FULL * CHASSIS_VY_MAX_MM_S;
+        wz = -(float)Elrs.right_x / CHASSIS_STICK_FULL * CHASSIS_WZ_MAX_RAD_S;
+    }
 
     // x 向前、y 向左、wz 逆时针为正，轮序 LF、RF、LB、RB；麦轮装成 O 型时把 vy 取反
     Mecanum_Solve(vx, vy, wz,

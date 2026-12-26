@@ -9,6 +9,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 
     BSP/bsp_can.c
     Control/Chassis_lift.c
+    Control/Climb/climb.c
 
     Config/board_config.c
 
@@ -31,6 +32,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/BSP
     ${CMAKE_CURRENT_SOURCE_DIR}/Config
     ${CMAKE_CURRENT_SOURCE_DIR}/Control
+    ${CMAKE_CURRENT_SOURCE_DIR}/Control/Climb
     ${CMAKE_CURRENT_SOURCE_DIR}/Control/Chassis
     ${CMAKE_CURRENT_SOURCE_DIR}/Device/Motor
     ${CMAKE_CURRENT_SOURCE_DIR}/Device/Remote
