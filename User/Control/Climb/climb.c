@@ -16,10 +16,11 @@ typedef struct
 
 static const Climb_Step_t step[] =
 {
-    /* 上升 L1→L2：前支撑、前支撑杆上 L2、抬前轮、前移、抬后轮、后支撑、后移 */
+    /* 上升 L1→L2：前支撑、前支撑杆上 L2、前支撑落面、抬前轮、前移、抬后轮、后支撑、后移 */
     [CLIMB_IDLE]             = {CLIMB_WHEEL_MM,   CLIMB_WHEEL_MM,   0,  0.0f},
-    [CLIMB_FRONT_SUPPORT]    = {CLIMB_SUPPORT_MM, CLIMB_SUPPORT_MM, 0,  0.0f},
-    [CLIMB_FRONT_ON]         = {CLIMB_SUPPORT_MM, CLIMB_SUPPORT_MM, 1,  CLIMB_FRONT_ON_MM},
+    [CLIMB_FRONT_SUPPORT]    = {CLIMB_SUPPORT_MM + CLIMB_CLEAR_MM, CLIMB_SUPPORT_MM + CLIMB_CLEAR_MM, 0,  0.0f},
+    [CLIMB_FRONT_ON]         = {CLIMB_SUPPORT_MM + CLIMB_CLEAR_MM, CLIMB_SUPPORT_MM + CLIMB_CLEAR_MM, 1,  CLIMB_FRONT_ON_MM},
+    [CLIMB_FRONT_LOWER]      = {CLIMB_SUPPORT_MM, CLIMB_SUPPORT_MM, 0,  0.0f},
     [CLIMB_LIFT_FRONT]       = {CLIMB_WHEEL_MM,   CLIMB_SUPPORT_MM, 0,  0.0f},
     [CLIMB_FORWARD]          = {CLIMB_WHEEL_MM,   CLIMB_SUPPORT_MM, 1,  CLIMB_FORWARD_MM},
     [CLIMB_LIFT_REAR]        = {CLIMB_WHEEL_MM,   CLIMB_WHEEL_MM,   0,  0.0f},
