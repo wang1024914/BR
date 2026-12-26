@@ -55,7 +55,7 @@
 #define SKY_RC_ACTION_PRESSED_THRESHOLD   0                                       // 通道9按下门槛，归一化值 -100..100；大于此值视为按下
 
 /*============================== DM4310 夹爪轴旋转 ==============================*/
-#define SKY_WRIST_MOTOR_MIN_RAD           (-1.02f)                                // 4310 输出轴软限位下界，rad；包含最新拾取角 -0.993381，距此前实测机械端点约 0.10 rad
+#define SKY_WRIST_MOTOR_MIN_RAD           (-1.02f)                                // 4310 输出轴软限位下界，rad；距此前实测机械端点约 0.10 rad，减小会缩短余量
 #define SKY_WRIST_MOTOR_MAX_RAD           1.03094733f                             // 输出轴绝对角上界，rad；用户确认采用第一端标定值，增大可能越过机械端点
 #define SKY_WRIST_STARTUP_RAD             SKY_WRIST_MOTOR_MAX_RAD                 // 上电目标，电机坐标 rad，范围 MIN..MAX；默认朝第一端运动，调小会远离第一端
 #define SKY_WRIST_SPEED_LIMIT_RAD_S       0.75f                                  // 4310 输出轴目标斜坡速度，rad/s；调小更柔和，调大动作更快

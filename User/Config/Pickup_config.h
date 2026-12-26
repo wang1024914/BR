@@ -9,11 +9,12 @@
 #define SKY_PICKUP_EXTENSION_MM        (-SKY_EXTENSION_RETRACT_MM) // 夹取时的伸缩位置，mm，前端为 0，增大则更靠外
 #define SKY_PICKUP_EXTENSION_TOL_MM    0.75f        // 夹取前的伸缩到位误差，mm，0..名义横杆间隙；增大可减少近目标等待，回缩容差另设
 #define SKY_PICKUP_RETRACT_MM          126.0f       // 夹取位向里回缩距离，mm，0..131；增大更靠内，126 时距名义后挡块 5 mm
-#define SKY_PICKUP_WRIST_GRAB_RAD       (-0.993381f)  // 4310 输出轴拾取绝对角，rad；用户确认的最新实测值，修改后改变夹爪下倾角
+#define SKY_PICKUP_TILT_TRIM_DEG        1.9f          // 夹爪轴额外下倾角，°，当前软限位允许 0..1.9；增大使夹持点降低并向后移
+#define SKY_PICKUP_WRIST_GRAB_RAD       (-0.993381f - SKY_PICKUP_TILT_TRIM_DEG * 0.01745329252f * SKY_WRIST_GEAR_OUTPUT_TEETH / SKY_WRIST_GEAR_MOTOR_TEETH) // 4310 拾取绝对角，rad，须在腕部软限位内；以原标定角为基准向下偏移
 #define SKY_WRIST_HORIZONTAL_RAD        (-0.255034f)  // 4310 实测水平角，rad，腕部软限位内；增大则上移水平基准
 #define SKY_PICKUP_LEVEL_TRIM_DEG       5.0f          // 夹爪轴回正微调，单位 °，正值上抬，0 恢复标定位置，换算后须在 4310 软限位内
 #define SKY_PICKUP_WRIST_LEVEL_RAD      (SKY_WRIST_HORIZONTAL_RAD + SKY_PICKUP_LEVEL_TRIM_DEG * 0.01745329252f * SKY_WRIST_GEAR_OUTPUT_TEETH / SKY_WRIST_GEAR_MOTOR_TEETH) // 4310 目标绝对角，rad，增大则上抬
-#define SKY_PICKUP_FLIP_RAD             0.922934f     // ID1 相对角，rad，正值逆时针，本次只调 4310，保留原补偿
+#define SKY_PICKUP_FLIP_RAD             ((SKY_WRIST_HORIZONTAL_RAD - SKY_PICKUP_WRIST_GRAB_RAD) * SKY_WRIST_GEAR_MOTOR_TEETH / SKY_WRIST_GEAR_OUTPUT_TEETH) // ID1 调平角，rad，正值逆时针；跟随拾取角，不计带载回正微调
 #define SKY_PICKUP_TOP_MARGIN_RAD       ((SKY_LIFT_TOP_TO_LOW_RAD + 0.10f) * 0.5f)  // 距上端偏移，rad，0..总行程；取低位与原高位中点，增大则降低
 #define SKY_PICKUP_HEIGHT_TOL_RAD       0.025f        // 拾取最终高度允许误差，rad，0..接管范围，增大可减小带载等待
 #define SKY_PICKUP_HEIGHT_SETTLE_MS     150U          // 拾取、放置和塔上翻转非低位连续稳定时间，ms，>0，减小可提前报告到位
@@ -39,6 +40,7 @@
 #define SKY_PLACE_APPROACH_RAD          0.10f        // 前伸时距上端偏移，rad，0..落座偏移；增大则降低越塔高度
 #define SKY_PLACE_SLOW_RAD              0.12f        // 4340P 落座慢速段，rad，接管范围至正常慢速范围；减小会推迟减速
 #define SKY_PLACE_SETTLE_MS             80U          // 落座后开爪前连续到位时间，ms，>0；减小可提前开爪，过短易受瞬时波动影响
+#define SKY_PLACE_OPEN_SPEED_SCALE      2.5f         // 放置张爪速度倍率，无量纲，>0，1 为原速；增大可缩短减速段，过大会增加末端冲击
 #define SKY_PLACE_RELEASE_GAP_MM        260.0f       // 松爪回转名义开口，mm，须大于块宽且不超过全开间距；调小可提前回转，但会减小侧向余量
 #define SKY_PLACE_RETURN_MM            SKY_PICKUP_EXTENSION_MM // 松爪后与下降同步的回缩目标，mm，-75..0；增大则回缩更少
 #ifndef SKY_PLACE_EXTENSION_MM
@@ -57,7 +59,9 @@
 #endif
 
 /*============================== 塔上翻转 ==============================*/
+#define SKY_TOWER_CLOSE_SPEED_SCALE     2.0f         // 塔上夹紧速度倍率，无量纲，>0；增大可缩短闭合减速段，仍受 ID2 限速约束
 #define SKY_TOWER_TILT_DEG              40.0f        // 夹爪从水平向上转角，°，0..竖直角；增大则翻转空间增大
 #define SKY_TOWER_RISE_RAD              1.2f         // 4340P 预抬量，rad，>0；增大则抬得更高，最高到前伸高度
+#define SKY_TOWER_LIFT_MARGIN_RAD       fmaxf(SKY_PLACE_APPROACH_RAD, SKY_PLACE_TOP_MARGIN_RAD - SKY_TOWER_RISE_RAD) // 预抬后距上端的转角，rad，不小于前伸余量；调大预抬量会减小此值
 #define SKY_TOWER_WRIST_RAD             (SKY_PLACE_WRIST_RAD + SKY_TOWER_TILT_DEG * 0.01745329252f * SKY_WRIST_GEAR_OUTPUT_TEETH / SKY_WRIST_GEAR_MOTOR_TEETH) // 4310 绝对角，rad，须在软限位内；随上抬角增大
 #endif

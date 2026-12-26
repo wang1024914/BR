@@ -102,7 +102,7 @@ typedef struct
     float current_command_a;                    //本周期电流指令，A
     int16_t current_command_raw;                //本周期原始电流指令
 
-    float position_speed_scale;                 //本次位置指令的速度倍率
+    float position_speed_scale;                 //符号指定倍率生效的运动方向，绝对值为倍率
     PID_t speed_pid;                            //速度环
     PID_t position_pid;                         //位置环
     PID_t angle_pid;                            //角度环
@@ -374,12 +374,13 @@ static void M2006_ComputeControl(M2006_Motor_t *motor)
             if (M2006_Abs(target - motor->position_rev) <= motor->cfg.position_deadband_rev)
             {
                 motor->speed_setpoint = 0.0f;
+                if (motor->position_speed_scale < 0.0f) { motor->position_speed_scale = 1.0f; }
                 PID_Clear(&motor->position_pid);
             }
             else
             {
                 float speed = PID_Calc(&motor->position_pid, target, motor->position_rev);
-                if (speed > 0.0f) { speed *= motor->position_speed_scale; }
+                if (speed * motor->position_speed_scale > 0.0f) { speed *= M2006_Abs(motor->position_speed_scale); }
                 motor->speed_setpoint = M2006_Clamp(speed, -motor->cfg.speed_limit_rad_s,
                                                     motor->cfg.positive_position_limit_rad_s);
             }
@@ -962,8 +963,16 @@ M2006_Status_e M2006_SetPositionRevScaled(uint8_t esc_id, float position_rev, fl
 {
     if (!M2006_IsFinite(scale) || scale <= 0.0f) { return M2006_ERR_PARAM; }
     M2006_Status_e rc = M2006_SetPositionRev(esc_id, position_rev);
-    if (rc == M2006_OK) { M2006_FindMotor(esc_id)->position_speed_scale = scale; }
-    return rc;
+    if (rc != M2006_OK) { return rc; }
+    M2006_Motor_t *motor = M2006_FindMotor(esc_id);
+    if (scale != 1.0f && motor->target < motor->position_rev)
+    {
+        /* 反向定位先清除原来的夹紧预载，保留新目标。 */
+        M2006_ResetControl(motor, false);
+        scale = -scale;
+    }
+    motor->position_speed_scale = scale;
+    return M2006_OK;
 }
 
 M2006_Status_e M2006_HoldPosition(uint8_t esc_id, float preload_a)

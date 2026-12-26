@@ -18,12 +18,9 @@ static float s_move_target_rad;
 static float Clamp(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
 static void WindowReset(float position, uint32_t now)
 {
-    s_window_min = position;
-    s_window_max = position;
+    s_window_min = s_window_max = s_window_start_position = position;
     s_window_ms = now;
-    s_window_start_position = position;
-    s_window_loaded_ms = 0U;
-    s_window_samples = 0U;
+    s_window_loaded_ms = s_window_samples = 0U;
 }
 
 static void Fault(Sky_Lift_Error_t error, const DM4340P_Status_t *motor)
@@ -46,18 +43,11 @@ static void StopDrive(Sky_Lift_Error_t error, const DM4340P_Status_t *motor)
 void Sky_Lift_Init(void)
 {
     s_lift = (Sky_Lift_Status_t){0};
-    s_last_ms = HAL_GetTick();
-    s_phase_ms = s_last_ms;
-    s_settle_ms = 0U;
-    s_planned_speed = 0.0f;
-    s_home_start = 0.0f;
-    s_seating = false;
-    s_move_target_rad = 0.0f;
-    s_filtered_velocity = 0.0f;
-    s_hold_integral = 0.0f;
-    s_velocity_valid = false;
-    s_last_position_stamp = 0U;
-    s_no_progress_ms = 0U;
+    s_last_ms = s_phase_ms = HAL_GetTick();
+    s_settle_ms = s_last_position_stamp = s_no_progress_ms = 0U;
+    s_planned_speed = s_home_start = s_move_target_rad = 0.0f;
+    s_filtered_velocity = s_hold_integral = 0.0f;
+    s_velocity_valid = s_seating = false;
     WindowReset(0.0f, s_last_ms);
     if (!DM4340P_Init()) { s_lift.state = SKY_LIFT_FAULT; s_lift.error = SKY_LIFT_ERROR_CAN; }
 }
@@ -81,13 +71,14 @@ bool Sky_Lift_MoveBelowTop(float offset_rad)
         return false;
     }
     const float target_rad = s_lift.top_reference_rad - offset_rad;
-    const bool stable = s_lift.state == SKY_LIFT_HOLDING && AtRest(SKY_LIFT_LOW_TOL_RAD);
-    if (s_move_target_rad == target_rad && (s_lift.state != SKY_LIFT_HOLDING || stable))
+    const bool holding = s_lift.state == SKY_LIFT_HOLDING;
+    const bool stable = holding && AtRest(SKY_LIFT_LOW_TOL_RAD);
+    if (s_move_target_rad == target_rad && (!holding || stable))
     {
         /* 相同目标沿用现有动作或保持，避免重置减速和到位计时。 */
         return true;
     }
-    if (s_lift.state == SKY_LIFT_HOLDING)
+    if (holding)
     {
         /* 刚到位时积分尚未完全承担载荷，沿用稳定保持时的支撑力矩。 */
         if (stable) { s_hold_integral = Clamp(s_lift.torque_nm, 0.0f, SKY_LIFT_HOLD_I_LIMIT_NM); }
@@ -113,6 +104,20 @@ void Sky_Lift_Hold(void)
         /* 停止追赶运动目标时保留已积累的负载支撑力矩。 */
         s_lift.state = SKY_LIFT_HOLDING;
     }
+}
+
+static float HoldTorque(float error, float dt)
+{
+    if (fabsf(error) <= SKY_LIFT_HOLD_DEADBAND_RAD) { error = 0.0f; }
+    const float pd = SKY_LIFT_HOLD_KP_NM_RAD * error - SKY_LIFT_HOLD_KD_NM_RAD_S * s_filtered_velocity;
+    if (s_lift.state != SKY_LIFT_FAULT)
+    {
+        const float candidate = Clamp(s_hold_integral + SKY_LIFT_HOLD_KI_NM_RAD_S * error * dt,
+                                      -SKY_LIFT_HOLD_I_LIMIT_NM, SKY_LIFT_HOLD_I_LIMIT_NM);
+        const float total = pd + candidate;
+        if (fabsf(total) <= SKY_LIFT_TORQUE_LIMIT_NM || error * total < 0.0f) { s_hold_integral = candidate; }
+    }
+    return pd + s_hold_integral;
 }
 
 void Sky_Lift_Update(bool extension_clear)
@@ -213,8 +218,9 @@ void Sky_Lift_Update(bool extension_clear)
         }
         else
         {
-            /* 放置落座缩短慢速段，末端速度不变。 */
-            const float slow_zone = s_seating ? SKY_PLACE_SLOW_RAD : SKY_LIFT_APPROACH_RAD;
+            /* 塔上预抬和落座共用短减速段，末端速度不变。 */
+            const bool tower_rise = s_move_target_rad == s_lift.top_reference_rad - SKY_TOWER_LIFT_MARGIN_RAD;
+            const float slow_zone = (s_seating || tower_rise) ? SKY_PLACE_SLOW_RAD : SKY_LIFT_APPROACH_RAD;
             const float approach = fmaxf(0.0f, fabsf(error) - slow_zone);
             const float slow = SKY_LIFT_APPROACH_RAD_S;
             const float speed = sqrtf(slow * slow + 2.0f * SKY_LIFT_ACCEL_RAD_S2 * approach);
@@ -240,10 +246,11 @@ void Sky_Lift_Update(bool extension_clear)
     }
 
     const bool homing = s_lift.state == SKY_LIFT_HOMING_TOP;
+    const bool moving = homing || s_lift.state == SKY_LIFT_DESCENDING;
     const float kp = homing ? SKY_LIFT_HOME_KP_NM_RAD : SKY_LIFT_KP_NM_RAD;
     const float dv = (homing ? SKY_LIFT_HOME_ACCEL_RAD_S2 : SKY_LIFT_ACCEL_RAD_S2) * dt;
     s_planned_speed += Clamp(wanted_speed - s_planned_speed, -dv, dv);
-    if (s_lift.state == SKY_LIFT_HOMING_TOP || s_lift.state == SKY_LIFT_DESCENDING)
+    if (moving)
     {
         float step = s_planned_speed * dt;
         if (s_lift.state == SKY_LIFT_DESCENDING)
@@ -256,27 +263,17 @@ void Sky_Lift_Update(bool extension_clear)
                                   motor.position_rad - SKY_LIFT_MAX_LEAD_RAD,
                                   motor.position_rad + SKY_LIFT_MAX_LEAD_RAD);
     }
-    /* 正常升降沿用保持时的负载补偿，运动中冻结积分，到位后再微调。 */
+    /* 运动中冻结负载补偿，进入保持后才微调积分。 */
     const float support = homing ? 0.0f : s_hold_integral;
-    float torque = support + kp * (s_lift.command_rad - motor.position_rad) +
-                   SKY_LIFT_KD_NM_RAD_S * (s_planned_speed - motor.velocity_rad_s);
-    if (s_lift.state == SKY_LIFT_SETTLING || s_lift.state == SKY_LIFT_HOLDING ||
-        s_lift.state == SKY_LIFT_FAULT)
+    const float error = s_lift.command_rad - motor.position_rad;
+    float torque;
+    if (moving)
     {
-        float error = s_lift.command_rad - motor.position_rad;
-        float correction = fabsf(error) <= SKY_LIFT_HOLD_DEADBAND_RAD ? 0.0f : error;
-        float pd = SKY_LIFT_HOLD_KP_NM_RAD * correction - SKY_LIFT_HOLD_KD_NM_RAD_S * s_filtered_velocity;
-        if (s_lift.state != SKY_LIFT_FAULT)
-        {
-            float candidate = Clamp(s_hold_integral + SKY_LIFT_HOLD_KI_NM_RAD_S * correction * dt,
-                                    -SKY_LIFT_HOLD_I_LIMIT_NM, SKY_LIFT_HOLD_I_LIMIT_NM);
-            float total = pd + candidate;
-            if (fabsf(total) <= SKY_LIFT_TORQUE_LIMIT_NM || correction * total < 0.0f)
-            {
-                s_hold_integral = candidate;
-            }
-        }
-        torque = pd + s_hold_integral;
+        torque = support + kp * error + SKY_LIFT_KD_NM_RAD_S * (s_planned_speed - motor.velocity_rad_s);
+    }
+    else
+    {
+        torque = HoldTorque(error, dt);
     }
     const float torque_limit = homing ? fminf(SKY_LIFT_HOME_TORQUE_LIMIT_NM, SKY_LIFT_TORQUE_LIMIT_NM) :
                                       SKY_LIFT_TORQUE_LIMIT_NM;
@@ -294,7 +291,7 @@ void Sky_Lift_Update(bool extension_clear)
     }
     s_lift.torque_nm = Clamp(torque, -torque_limit, torque_limit);
 
-    if (s_lift.state == SKY_LIFT_HOMING_TOP || s_lift.state == SKY_LIFT_DESCENDING)
+    if (moving)
     {
         if (motor.position_rad < s_window_min) { s_window_min = motor.position_rad; }
         if (motor.position_rad > s_window_max) { s_window_max = motor.position_rad; }
@@ -305,31 +302,24 @@ void Sky_Lift_Update(bool extension_clear)
         const float direction = (homing || s_move_target_rad > motor.position_rad) ? 1.0f : -1.0f;
         available = Clamp(available, 0.0f, torque_limit - direction * support);
         float threshold = SKY_LIFT_STALL_TORQUE_RATIO * available;
-        bool pushing;
-        if (s_lift.state == SKY_LIFT_HOMING_TOP)
-        {
-            /* 用向上的反馈力矩判断阻力，掉帧时不持续累计旧力矩。 */
-            pushing = now - motor.last_feedback_ms <= SKY_LIFT_HOME_TORQUE_FRESH_MS &&
-                      motor.torque_nm >= threshold;
-        }
-        else
-        {
-            pushing = available > 0.001f && direction * (s_lift.torque_nm - support) >= threshold;
-        }
+        /* 寻顶用新鲜反馈力矩，正常升降用扣除支撑后的指令力矩。 */
+        const bool pushing = homing ?
+            now - motor.last_feedback_ms <= SKY_LIFT_HOME_TORQUE_FRESH_MS && motor.torque_nm >= threshold :
+            available > 0.001f && direction * (s_lift.torque_nm - support) >= threshold;
         if (pushing) { s_window_loaded_ms += dt_ms; }
         if (motor.last_position_ms != s_last_position_stamp)
         {
             s_last_position_stamp = motor.last_position_ms;
             s_window_samples++;
         }
-        if (now - s_window_ms >= SKY_LIFT_STALL_WINDOW_MS)
+        const uint32_t window_ms = now - s_window_ms;
+        if (window_ms >= SKY_LIFT_STALL_WINDOW_MS)
         {
-            uint32_t window_ms = now - s_window_ms;
             bool enough_samples = s_window_samples >= SKY_LIFT_STALL_MIN_SAMPLES;
             bool loaded = (float)s_window_loaded_ms >= SKY_LIFT_STALL_LOADED_RATIO * (float)window_ms;
             bool stalled = enough_samples && loaded &&
                            s_window_max - s_window_min <= SKY_LIFT_STALL_DELTA_RAD;
-            if (stalled && s_lift.state == SKY_LIFT_HOMING_TOP)
+            if (stalled && homing)
             {
                 /* 已在上端启动也允许回零；只建立本次上电坐标，不依赖旧绝对角。 */
                 s_lift.top_reference_rad = motor.position_rad;
@@ -344,12 +334,12 @@ void Sky_Lift_Update(bool extension_clear)
                 s_lift.torque_nm = 0.0f;
                 s_no_progress_ms = 0U;
             }
-            else if (stalled && s_lift.state == SKY_LIFT_DESCENDING)
+            else if (stalled)
             {
                 Fault(SKY_LIFT_ERROR_DESCENT_BLOCKED, &motor);
                 s_lift.torque_nm = 0.0f;
             }
-            else if (s_lift.state == SKY_LIFT_HOMING_TOP)
+            else if (homing)
             {
                 float progress_limit = SKY_LIFT_HOME_SPEED_RAD_S * (float)window_ms * 0.001f * 0.10f;
                 if (progress_limit > SKY_LIFT_CONTACT_PROGRESS_RAD) { progress_limit = SKY_LIFT_CONTACT_PROGRESS_RAD; }

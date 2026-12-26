@@ -97,7 +97,7 @@ M2006_Status_e M2006_SetTarget(uint8_t esc_id, float target);
 M2006_Status_e M2006_SetCurrentA(uint8_t esc_id, float current_a);
 M2006_Status_e M2006_SetSpeedRadS(uint8_t esc_id, float speed_rad_s);
 M2006_Status_e M2006_SetPositionRev(uint8_t esc_id, float position_rev);
-/* 按倍率缩放本次定位的正向速度指令，保持和普通定位恢复原速。 */
+/* scale > 0，按本次定位的运动方向缩放速度，仍受对应方向的原限速约束。 */
 M2006_Status_e M2006_SetPositionRevScaled(uint8_t esc_id, float position_rev, float scale);
 /* 位置模式下锁定实测位置，按负载电流预置速度环积分，后续保持闭环。 */
 M2006_Status_e M2006_HoldPosition(uint8_t esc_id, float preload_a);

@@ -12,6 +12,7 @@
 static Sky_Pickup_Status_t s_pickup;
 static uint32_t s_step_ms, s_settle_ms;
 static float s_sync_position_rad;
+static const float rear_mm = SKY_PICKUP_EXTENSION_MM - SKY_PICKUP_RETRACT_MM;
 static bool s_retract_paused;
 
 bool Sky_Pickup_IsActive(void)
@@ -42,6 +43,12 @@ static bool WristAtCarryAngle(float rad)
 {
     return rad >= SKY_WRIST_HORIZONTAL_RAD - SKY_RETRACT_SAG_RAD &&
            rad <= SKY_PICKUP_WRIST_LEVEL_RAD + SKY_PICKUP_LEVEL_TOL_RAD;
+}
+
+static bool AtPickupHeight(const Sky_Lift_Status_t *lift)
+{
+    const float target = lift->top_reference_rad - SKY_PICKUP_TOP_MARGIN_RAD;
+    return lift->state == SKY_LIFT_HOLDING && fabsf(lift->position_rad - target) <= SKY_PICKUP_HEIGHT_TOL_RAD;
 }
 
 static bool ExtensionMoving(void)
@@ -113,8 +120,7 @@ bool Sky_Pickup_Start(void)
 {
     Sky_Gripper_Status_t grip;
     DM4310_V12_Status_t wrist;
-    M2006_State_t flip;
-    M2006_State_t axis;
+    M2006_State_t flip, axis;
     Sky_Lift_Status_t lift;
     if (Sky_Pickup_IsActive()) { return false; }
     Sky_Lift_GetStatus(&lift);
@@ -122,13 +128,14 @@ bool Sky_Pickup_Start(void)
                        ReadFeedback(&grip, &wrist, &flip, &axis) && grip.homed &&
                        grip.state == SKY_GRIPPER_OPEN;
     const bool at_pickup = valid && ExtensionAt(&axis, SKY_PICKUP_EXTENSION_MM, SKY_PICKUP_EXTENSION_TOL_MM);
-    if (!valid || (at_pickup ? !Sky_Lift_MoveBelowTop(SKY_LIFT_TOP_TO_LOW_RAD) :
-        M2006_SetLinearMm(M3508_EXTENSION_ID, SKY_PICKUP_EXTENSION_MM) != M2006_OK))
+    const bool started = valid && (at_pickup ? Sky_Lift_MoveBelowTop(SKY_LIFT_TOP_TO_LOW_RAD) :
+                                   M2006_SetLinearMm(M3508_EXTENSION_ID, SKY_PICKUP_EXTENSION_MM) == M2006_OK);
+    if (!started)
     {
         if (s_pickup.state != SKY_PICKUP_FAULT) { s_pickup.error = valid ? 3 : 6; }
         return false;
     }
-    s_pickup = (Sky_Pickup_Status_t){0};
+    Sky_Pickup_Init();
     Enter(at_pickup ? SKY_PICKUP_LOWER : SKY_PICKUP_EXTEND);
     return true;
 }
@@ -140,7 +147,6 @@ static bool RaiseForPlacement(float margin_rad)
 
 static bool StartPlacement(bool tower)
 {
-    const float rear_mm = SKY_PICKUP_EXTENSION_MM - SKY_PICKUP_RETRACT_MM;
     if (!(SKY_PLACE_RETURN_MM >= SKY_PICKUP_EXTENSION_MM &&
           SKY_PLACE_EXTENSION_MM >= SKY_PLACE_RETURN_MM && SKY_PLACE_EXTENSION_MM <= 0.0f &&
           SKY_PLACE_TOP_MARGIN_RAD > SKY_PLACE_APPROACH_RAD && SKY_PLACE_TOP_MARGIN_RAD <= SKY_LIFT_TOP_TO_LOW_RAD &&
@@ -165,8 +171,7 @@ static bool StartPlacement(bool tower)
     else
     {
         ready = ready && grip.contact && ExtensionAt(&axis, rear_mm, SKY_EXTENSION_TOL_MM) &&
-                fabsf(lift.position_rad - (lift.top_reference_rad - SKY_PICKUP_TOP_MARGIN_RAD)) <= SKY_PICKUP_HEIGHT_TOL_RAD &&
-                WristAtCarryAngle(wrist.output_position_rad);
+                AtPickupHeight(&lift) && WristAtCarryAngle(wrist.output_position_rad);
     }
     if (!ready)
     {
@@ -180,7 +185,7 @@ static bool StartPlacement(bool tower)
         s_pickup.error = 3;
         return false;
     }
-    s_pickup = (Sky_Pickup_Status_t){0};
+    Sky_Pickup_Init();
     Enter(tower ? SKY_TOWER_UPRIGHT : SKY_PLACE_RAISE);
     return true;
 }
@@ -226,8 +231,7 @@ void Sky_Pickup_Update(void)
     Sky_Lift_Status_t lift;
     Sky_Gripper_Status_t grip;
     DM4310_V12_Status_t wrist;
-    M2006_State_t flip;
-    M2006_State_t axis;
+    M2006_State_t flip, axis;
     Sky_Lift_GetStatus(&lift);
     if (Chassis_Lift_Fault() || lift.state == SKY_LIFT_FAULT || !ReadFeedback(&grip, &wrist, &flip, &axis))
     {
@@ -235,8 +239,7 @@ void Sky_Pickup_Update(void)
         return;
     }
     s_pickup.wrist_rad = wrist.output_position_rad;
-    const bool extending = ExtensionMoving();
-    const uint32_t timeout = extending ? SKY_EXTENSION_TIMEOUT_MS : SKY_PICKUP_STEP_TIMEOUT_MS;
+    const uint32_t timeout = ExtensionMoving() ? SKY_EXTENSION_TIMEOUT_MS : SKY_PICKUP_STEP_TIMEOUT_MS;
     if (s_pickup.state != SKY_TOWER_WAIT && elapsed >= timeout) { Fail(2); return; }
 
     if (!grip.contact && ((s_pickup.state >= SKY_PICKUP_SYNC && s_pickup.state <= SKY_PICKUP_RETRACT) ||
@@ -247,48 +250,32 @@ void Sky_Pickup_Update(void)
         return;
     }
 
-    const float rear_mm = SKY_PICKUP_EXTENSION_MM - SKY_PICKUP_RETRACT_MM;
-    const float pickup_height = lift.top_reference_rad - SKY_PICKUP_TOP_MARGIN_RAD;
-    const bool at_height = lift.state == SKY_LIFT_HOLDING &&
-                           fabsf(lift.position_rad - pickup_height) <= SKY_PICKUP_HEIGHT_TOL_RAD;
+    const bool at_height = AtPickupHeight(&lift);
     switch (s_pickup.state)
     {
     case SKY_PICKUP_EXTEND:
-        if (ExtensionAt(&axis, SKY_PICKUP_EXTENSION_MM, SKY_PICKUP_EXTENSION_TOL_MM))
-        {
-            if (!Sky_Lift_MoveBelowTop(SKY_LIFT_TOP_TO_LOW_RAD)) { Fail(3); break; }
-            Enter(SKY_PICKUP_LOWER);
-        }
+        if (!ExtensionAt(&axis, SKY_PICKUP_EXTENSION_MM, SKY_PICKUP_EXTENSION_TOL_MM)) { break; }
+        Advance(Sky_Lift_MoveBelowTop(SKY_LIFT_TOP_TO_LOW_RAD), SKY_PICKUP_LOWER);
         break;
     case SKY_PICKUP_LOWER:
-        if (lift.state == SKY_LIFT_HOLDING)
-        {
-            if (Sky_Wrist_SetMotorAngleRad(SKY_PICKUP_WRIST_GRAB_RAD) != DM4310_V12_OK) { Fail(3); break; }
-            Enter(SKY_PICKUP_TILT);
-        }
+        if (lift.state != SKY_LIFT_HOLDING) { break; }
+        Advance(Sky_Wrist_SetMotorAngleRad(SKY_PICKUP_WRIST_GRAB_RAD) == DM4310_V12_OK, SKY_PICKUP_TILT);
         break;
     case SKY_PICKUP_TILT:
-        if (Settled(fabsf(wrist.output_position_rad - SKY_PICKUP_WRIST_GRAB_RAD) <= SKY_PICKUP_GRAB_TOL_RAD, now, SKY_PICKUP_SETTLE_MS))
+        if (Settled(fabsf(wrist.output_position_rad - SKY_PICKUP_WRIST_GRAB_RAD) <= SKY_PICKUP_GRAB_TOL_RAD,
+                    now, SKY_PICKUP_SETTLE_MS))
         {
-            if (Sky_Gripper_Close() != M2006_OK) { Fail(3); break; }
-            Enter(SKY_PICKUP_CLOSE);
+            Advance(Sky_Gripper_Close() == M2006_OK, SKY_PICKUP_CLOSE);
         }
         break;
     case SKY_PICKUP_CLOSE:
-        if (grip.state == SKY_GRIPPER_GRIPPING)
-        {
-            if (!grip.contact) { Fail(4); break; }
-            /* 只设一次升降目标，按实测离地行程启动另外两轴。 */
-            s_sync_position_rad = lift.position_rad + SKY_PICKUP_SYNC_RISE_RAD;
-            if (SKY_PICKUP_SYNC_RISE_RAD <= 0.0f ||
-                s_sync_position_rad >= pickup_height ||
-                !Sky_Lift_MoveBelowTop(SKY_PICKUP_TOP_MARGIN_RAD))
-            {
-                Fail(3);
-                break;
-            }
-            Enter(SKY_PICKUP_PRELIFT);
-        }
+        if (grip.state != SKY_GRIPPER_GRIPPING) { break; }
+        if (!grip.contact) { Fail(4); break; }
+        /* 只设一次升降目标，按实测离地行程启动另外两轴。 */
+        s_sync_position_rad = lift.position_rad + SKY_PICKUP_SYNC_RISE_RAD;
+        Advance(SKY_PICKUP_SYNC_RISE_RAD > 0.0f &&
+                s_sync_position_rad < lift.top_reference_rad - SKY_PICKUP_TOP_MARGIN_RAD &&
+                Sky_Lift_MoveBelowTop(SKY_PICKUP_TOP_MARGIN_RAD), SKY_PICKUP_PRELIFT);
         break;
     case SKY_PICKUP_PRELIFT:
         if (lift.position_rad >= s_sync_position_rad)
@@ -318,8 +305,7 @@ void Sky_Pickup_Update(void)
         const bool flipped = fabsf(flip.angle_error_rad) <= SKY_PICKUP_FLIP_TOL_RAD;
         if (!at_height || !flipped || !WristAtCarryAngle(wrist.output_position_rad)) { break; }
         if (SKY_PICKUP_RETRACT_MM == 0.0f) { Enter(SKY_PICKUP_DONE); }
-        else if (M2006_SetLinearMm(M3508_EXTENSION_ID, rear_mm) != M2006_OK) { Fail(3); }
-        else { Enter(SKY_PICKUP_RETRACT); }
+        else { Advance(M2006_SetLinearMm(M3508_EXTENSION_ID, rear_mm) == M2006_OK, SKY_PICKUP_RETRACT); }
         break;
     }
     case SKY_PICKUP_RETRACT:
@@ -342,10 +328,6 @@ void Sky_Pickup_Update(void)
         if (fabsf(wrist.output_position_rad - SKY_WRIST_STARTUP_RAD) > SKY_PICKUP_GRAB_TOL_RAD) { break; }
         Advance(RaiseForPlacement(SKY_PLACE_TOP_MARGIN_RAD), SKY_TOWER_RAISE);
         break;
-    case SKY_TOWER_RAISE:
-        if (lift.state != SKY_LIFT_HOLDING || !Chassis_Lift_At(SKY_TOWER_CHASSIS_MM)) { break; }
-        Advance(M2006_SetLinearMm(M3508_EXTENSION_ID, SKY_PLACE_EXTENSION_MM) == M2006_OK, SKY_TOWER_EXTEND);
-        break;
     case SKY_TOWER_GRAB:
         if (fabsf(wrist.output_position_rad - SKY_PLACE_WRIST_RAD) > SKY_PICKUP_GRAB_TOL_RAD) { break; }
         Advance(Sky_Gripper_Close() == M2006_OK, SKY_TOWER_CLOSE);
@@ -353,7 +335,7 @@ void Sky_Pickup_Update(void)
     case SKY_TOWER_CLOSE:
         if (grip.state != SKY_GRIPPER_GRIPPING) { break; }
         if (!grip.contact) { Fail(4); }
-        else Advance(Sky_Lift_MoveBelowTop(fmaxf(SKY_PLACE_APPROACH_RAD, SKY_PLACE_TOP_MARGIN_RAD - SKY_TOWER_RISE_RAD)), SKY_TOWER_LIFT);
+        else { Advance(Sky_Lift_MoveBelowTop(SKY_TOWER_LIFT_MARGIN_RAD), SKY_TOWER_LIFT); }
         break;
     case SKY_TOWER_LIFT:
         if (lift.state != SKY_LIFT_HOLDING) { break; }
@@ -372,17 +354,23 @@ void Sky_Pickup_Update(void)
         if (fabsf(wrist.output_position_rad - SKY_PLACE_WRIST_RAD) > SKY_PICKUP_LEVEL_TOL_RAD) { break; }
         Advance(Sky_Lift_MoveBelowTop(SKY_PLACE_TOP_MARGIN_RAD), SKY_PLACE_POSITION);
         break;
+    case SKY_TOWER_RAISE:
     case SKY_PLACE_RAISE:
     case SKY_PLACE_POSITION:
-        if (lift.state != SKY_LIFT_HOLDING || !Chassis_Lift_At(SKY_TOWER_CHASSIS_MM) || !flip.enabled ||
-            fabsf(wrist.output_position_rad - SKY_PLACE_WRIST_RAD) > SKY_PICKUP_LEVEL_TOL_RAD ||
-            fabsf(flip.angle_error_rad) > SKY_PICKUP_FLIP_TOL_RAD) { break; }
-        if (s_pickup.state == SKY_PLACE_RAISE)
+    {
+        const bool tower = s_pickup.state == SKY_TOWER_RAISE;
+        if (lift.state != SKY_LIFT_HOLDING || !Chassis_Lift_At(SKY_TOWER_CHASSIS_MM)) { break; }
+        /* 塔上取块时腕部竖直，带块放置时须等腕部和翻转轴调平。 */
+        if (!tower && (!flip.enabled || fabsf(flip.angle_error_rad) > SKY_PICKUP_FLIP_TOL_RAD ||
+            fabsf(wrist.output_position_rad - SKY_PLACE_WRIST_RAD) > SKY_PICKUP_LEVEL_TOL_RAD)) { break; }
+        if (s_pickup.state == SKY_PLACE_POSITION) { Advance(Sky_Gripper_Open() == M2006_OK, SKY_PLACE_RELEASE); }
+        else
         {
-            Advance(M2006_SetLinearMm(M3508_EXTENSION_ID, SKY_PLACE_EXTENSION_MM) == M2006_OK, SKY_PLACE_EXTEND);
+            Advance(M2006_SetLinearMm(M3508_EXTENSION_ID, SKY_PLACE_EXTENSION_MM) == M2006_OK,
+                    tower ? SKY_TOWER_EXTEND : SKY_PLACE_EXTEND);
         }
-        else Advance(Sky_Gripper_Open() == M2006_OK, SKY_PLACE_RELEASE);
         break;
+    }
     case SKY_TOWER_EXTEND:
     case SKY_PLACE_EXTEND:
     {
