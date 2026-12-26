@@ -14,9 +14,9 @@ typedef enum
     /* 上升 L1→L2 */
     CLIMB_FRONT_SUPPORT,   /* 前支撑：四组升到 L2 高度，前支撑杆落到 L2 顶面 */
     CLIMB_FRONT_ON,        /* 前支撑杆上 L2：前进让前支撑杆落到 L2 顶面 */
-    CLIMB_LIFT_FRONT,      /* 抬前轮：前组下降，前支撑杆撑住底盘，前轮离地 */
+    CLIMB_LIFT_FRONT,      /* 抬前轮：前组轮组收回（前轮升起离地），前支撑杆撑住底盘 */
     CLIMB_FORWARD,         /* 前移：前进到前轮落到 L2 */
-    CLIMB_LIFT_REAR,       /* 抬后轮：后组下降，后支撑杆撑住底盘，后轮离地 */
+    CLIMB_LIFT_REAR,       /* 抬后轮：后组轮组收回（后轮升起离地），后支撑杆撑住底盘 */
     CLIMB_REAR_SUPPORT,    /* 后支撑：继续前进到后支撑杆落到 L2 顶面 */
     CLIMB_ADVANCE_REAR,    /* 后移：前进到后轮落到 L2 */
     CLIMB_DONE,            /* 上升完成 */
