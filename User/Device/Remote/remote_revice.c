@@ -121,15 +121,15 @@ static void RC_Frame_Analysis(const uint8_t *data_buff)
     RC_Gear_Change(&channels[5]);
     RC_Gear_Change(&channels[6]);
     RC_Gear_Change(&channels[7]);
-    RC_Gear_Change(&channels[8]);
+
+    RC_Key_Change(&channels[8]);
+    RC_Key_Change(&channels[4]);
+    RC_Key_Change(&channels[10]);
 
     RC_Dead_Zone(&channels[0]);
     RC_Dead_Zone(&channels[1]);
     RC_Dead_Zone(&channels[2]);
     RC_Dead_Zone(&channels[3]);
-
-    RC_Key_Change(&channels[4]);
-    RC_Key_Change(&channels[10]);
 
     for (uint8_t index = 0U; index < 16U; index++)
     {

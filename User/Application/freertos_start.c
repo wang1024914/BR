@@ -289,23 +289,30 @@ void vApplicationMallocFailedHook(void)
 static void ClimbTask(void *pvParameters)
 {
     TickType_t last_wake_time = xTaskGetTickCount();
+    uint8_t trigger_prev;
+    uint8_t trigger;
 
     (void)pvParameters;
 
+    trigger_prev = (Elrs.E == CLIMB_TRIGGER_SWITCH_POS) ? 1U : 0U;
+
     for (;;)
     {
-        if (Climb_GetStage() == CLIMB_IDLE)
+        trigger = (Elrs.E == CLIMB_TRIGGER_SWITCH_POS) ? 1U : 0U;
+        if ((trigger != 0U) && (trigger_prev == 0U))
         {
-            if (Elrs.E == CLIMB_UP_SWITCH_POS)
+            if (Climb_GetStage() == CLIMB_IDLE)
             {
                 (void)Climb_Start();
             }
-            else if (Elrs.E == CLIMB_DOWN_SWITCH_POS)
+            else if (Climb_GetStage() == CLIMB_DONE)
             {
                 (void)Climb_StartDown();
             }
         }
-        else if (Elrs.A != 0)
+        trigger_prev = trigger;
+
+        if ((Climb_GetStage() != CLIMB_IDLE) && (Elrs.ch[8] != 0))
         {
             Climb_Stop();
         }

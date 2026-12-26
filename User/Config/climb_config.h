@@ -14,5 +14,4 @@
 #define CLIMB_DOWN_FRONT_DRIVE_MM  150.0f   // 下 L2“前轮出边倒车”阶段距离，mm；现场标定
 
 /*============================== 爬升触发 ==============================*/
-#define CLIMB_UP_SWITCH_POS        1        // 遥控 E 拨档上 L2 的位置值，1~3；测试用，正式全自动流程可删
-#define CLIMB_DOWN_SWITCH_POS      3        // 遥控 E 拨档下 L2 的位置值，1~3；测试用
+#define CLIMB_TRIGGER_SWITCH_POS   3        // 遥控 E 键按下时 ch5 经档位换算后的值（+100→3，松开 -100→1）；按下沿触发一次，测试用
