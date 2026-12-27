@@ -285,37 +285,56 @@ void vApplicationMallocFailedHook(void)
     }
 }
 
-/* 爬升任务：测试用遥控触发，E 键按下一次是上 L2（完成上升后是下 L2），A 键停止；正式全自动时改为状态机外部触发。 */
+/* 爬升任务：按键按 Doc/BR 遥控器控制规划书.md 分配——
+ * E(ch[5]) 按下为上下楼梯模式；F(ch[6]) 1 档 = 上楼梯、2 档 = 下楼梯；
+ * C(ch[8]) 无自锁启动键，按下沿触发所选动作；D(ch[10]) 停止 / 故障复位。
+ * 启动键须先松开一次才允许触发，避免上电或重连遥控时自动开始。 */
 static void ClimbTask(void *pvParameters)
 {
     TickType_t last_wake_time = xTaskGetTickCount();
-    uint8_t trigger_prev;
-    uint8_t trigger;
+    uint8_t start_prev = 1U;
+    uint8_t stop_prev = 0U;
+    uint8_t start_now;
+    uint8_t stop_now;
 
     (void)pvParameters;
 
-    trigger_prev = (Elrs.E == CLIMB_TRIGGER_SWITCH_POS) ? 1U : 0U;
-
     for (;;)
     {
-        trigger = (Elrs.E == CLIMB_TRIGGER_SWITCH_POS) ? 1U : 0U;
-        if ((trigger != 0U) && (trigger_prev == 0U))
-        {
-            if (Climb_GetStage() == CLIMB_IDLE)
-            {
-                (void)Climb_Start();
-            }
-            else if (Climb_GetStage() == CLIMB_DONE)
-            {
-                (void)Climb_StartDown();
-            }
-        }
-        trigger_prev = trigger;
+        start_now = (Elrs.ch[8] != 0) ? 1U : 0U;
+        stop_now = (Elrs.ch[10] != 0) ? 1U : 0U;
 
-        if ((Climb_GetStage() != CLIMB_IDLE) && (Elrs.ch[8] != 0))
+        if ((start_now != 0U) && (start_prev == 0U) && (Elrs.E == CLIMB_MODE_STAIR))
         {
-            Climb_Stop();
+            if (Elrs.F == CLIMB_ACTION_UP)
+            {
+                if ((Climb_GetStage() == CLIMB_IDLE) || (Climb_GetStage() == CLIMB_DOWN_DONE))
+                {
+                    (void)Climb_Start();
+                }
+            }
+            else if (Elrs.F == CLIMB_ACTION_DOWN)
+            {
+                if (Climb_GetStage() == CLIMB_DONE)
+                {
+                    (void)Climb_StartDown();
+                }
+            }
         }
+        start_prev = start_now;
+
+        if ((stop_now != 0U) && (stop_prev == 0U))
+        {
+            if (Climb_GetStage() == CLIMB_FAULT)
+            {
+                Climb_Init();
+            }
+            else
+            {
+                Climb_Stop();
+            }
+        }
+        stop_prev = stop_now;
 
         Climb_Update();
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(CLIMB_TASK_PERIOD_MS));

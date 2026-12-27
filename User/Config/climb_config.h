@@ -16,4 +16,6 @@
 #define CLIMB_DOWN_FRONT_DRIVE_MM  150.0f   // 下 L2“前轮出边倒车”阶段距离，mm；现场标定
 
 /*============================== 爬升触发 ==============================*/
-#define CLIMB_TRIGGER_SWITCH_POS   1        // 遥控 E 键按下时 ch5 经 RC_Key_Change 后的值（按下 1、松开 0）；按下沿触发一次，测试用
+#define CLIMB_MODE_STAIR           1        // E 开关（ch[5]）按下时为 1，上下楼梯模式；松开为 0（其他模式）
+#define CLIMB_ACTION_UP            1        // F 开关（ch[6]）档位：1（-100 档）= 上楼梯
+#define CLIMB_ACTION_DOWN          2        // F 开关（ch[6]）档位：2（0 档）= 下楼梯；3（100 档）预留五色石

@@ -80,7 +80,8 @@ void Climb_Init(void)
 
 bool Climb_Start(void)
 {
-    if (stage != CLIMB_IDLE || !Chassis_Lift_AtGroups(CLIMB_WHEEL_MM, CLIMB_WHEEL_MM))
+    if ((stage != CLIMB_IDLE && stage != CLIMB_DOWN_DONE) ||
+        !Chassis_Lift_AtGroups(CLIMB_WHEEL_MM, CLIMB_WHEEL_MM))
     {
         return false;
     }
