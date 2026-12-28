@@ -29,7 +29,7 @@
 | UART7 | **PE7 RX / PE8 TX** | **420000 8N1** + DMA1_Stream0 循环接收 | ELRS 遥控（CN2） |
 | USART10 | PE2 RX / PE3 TX | 115200 8N1 | 用途待定（PE2/PE3 用了两个不同 AF） |
 | FDCAN1 | **PD0 RX / PD1 TX** | Classic，1 Mbps | 4310 ID3 腕部、4340P ID6 夹爪升降（CN5） |
-| FDCAN2 | **PB5 RX / PB6 TX** | Classic，1 Mbps | M2006 ID1 翻转、ID2 张合，M3508 ID3 伸缩（CN4） |
+| FDCAN2 | **PB5 RX / PB6 TX** | Classic，1 Mbps | M2006 ID1 翻转、ID2 张合，M3508 ID3 伸缩、ID4～7 麦轮（CN4） |
 | FDCAN3 | PD12 RX / PD13 TX | Classic，1 Mbps | RS02 底盘升降（CN6） |
 
 UART7 使用循环 DMA 和空闲中断。FDCAN 的收发 FIFO 与 NVIC 已配好
@@ -93,11 +93,16 @@ BSP_CAN_Start(BSP_CAN_BUS_1/2/3);   /* 最后启动总线与接收中断 */
 
 ### CAN2 行走接口
 
-当前只调用 `M2006_Update()`，发送 ID1～3，ID4 字段为零。行走控制暂未接入。
+夹爪和麦轮共用 CAN2。启动时 `DJI_Motor_Init()` 登记四轮反馈，`M2006_Init()` 登记 ID1～3。三路 CAN 各启动一次。PC13、PC14 由 GPIO 初始化置低，电机独立供电。`StartTask` 中初始化爬楼和 VOFA+，随后创建任务。
 
-后续接入时，在同一 MotorTask 中用 `M2006_UpdateWithWheels(wheels)` 替换该调用，按电调 ID 顺序传入四个 C620 原始电流值（±16384）。按队友当前配置，ID4、5、6、7 依次为左前、右后、右前、左后。停车和失联时传四个零，不能传 NULL，后者会跳过第二组帧。
+| 帧 ID | 第 1 槽 | 第 2 槽 | 第 3 槽 | 第 4 槽 |
+|---|---|---|---|---|
+| 0x200 | ID1 翻转 | ID2 张合 | ID3 伸缩 | ID4 左前 |
+| 0x1FF | ID5 右后 | ID6 右前 | ID7 左后 | 零 |
 
-每周期由 `m2006.c` 统一发出 `0x200`（ID1～4）和 `0x1FF`（ID5～7，末槽置零）。禁止同时调用其他 CAN2 整帧发送接口。
+`MotorTask` 每 1 ms 调用 `Chassis_Control_Update(wheels)` 计算四轮电流，再由 `M2006_UpdateWithWheels(wheels)` 统一组帧。发送间隔为 `CAN2_GROUP_TX_DIV` 个周期，当前为 2 ms。不要再从其他任务向 CAN2 发送同一组电流帧。七台同时工作时需实测反馈间隔与发送错误计数。
+
+遥控失联或任一轮超过 `CHASSIS_WHEEL_TIMEOUT_MS` 未反馈时，四轮电流清零。ID1～3 的电流由各自控制器决定。轮速 PID 位于 `User/Alogorithm/pid.c`，轮序、方向和补偿位于 `User/Config/board_config.c`。
 
 ### RS02 底盘升降
 
@@ -119,8 +124,8 @@ CAN3（CN6）上 ID 1 至 4 依次为右前、右后、左后、左前，夹爪�
 ELRS 接收机 --(ETH 3 脚 TX)--> CN2 4 脚 PE7(UART7_RX)
         UART7 420000 8N1
         DMA1_Stream0 循环接收 + 半满、全满和 IDLE 事件
-        HAL_UARTEx_RxEventCallback()  -> 按字节找 0xC8 帧头、读长度、组整帧
-        RC_Frame_Analysis()           -> 校验 CRC，解析前 12 通道，保留通道清零，写 volatile ELRS_t Elrs
+        HAL_UARTEx_RxEventCallback()  -> 按字节找 0xC8 帧头、读长度、组整帧，CRC 错误时保留后续帧头
+        RC_Frame_Analysis()           -> 解析校验通过的前 12 通道，保留通道清零，写 volatile ELRS_t Elrs
         2 ms RemoteTask 里调 RC_Receive()（正常立即返回，UART 出错时重挂 DMA）
 ```
 
@@ -153,15 +158,16 @@ arm-none-eabi-nm build/Debug/BR.elf | grep rx_buff
 > ⚠️ 这段是**按变量名耦合**的：如果以后把 `rx_buff` 改名，必须同步改链接脚本，
 > 否则它会静默落回 DTCM，现象是"DMA 启动正常却一帧都收不到"。
 
-夹爪在短临界区中读取按键与帧计数，消费 C 键上升沿。行走接入前需核对摇杆中位，当前通道 1 减 960，通道 2～4 减 992。规划书规定通道 1 平移、通道 4 自旋，队友底盘分支的这两项相反，合并前须统一。
+夹爪在短临界区中读取按键与帧计数，消费 C 键上升沿。摇杆通道 1～4 统一减 992。E/F 保留三档，A/B/C/D 解码为 0/1。底盘分支 37c8862 的规划为通道 1 自旋、通道 4 平移。方块动作期间仍可手动控制麦轮。
 
 ## 3. 任务
 
 | 任务 | 栈（字） | 优先级 | 周期 | 作用 |
 |---|---|---|---|---|
 | StartTask | 256 | 1 | 一次性 | 创建其余任务后自删 |
-| DebugTask | 512 | 1 | 10 ms | 上电横幅 + 1 s 心跳，验证调度器与 HAL 时基 |
-| MotorTask | 512 | 4 | 1 ms | 夹爪闭环、动作调度及 RS02 底盘升降更新 |
+| DebugTask | 512 | 1 | 10 ms | 默认不创建，USART1 留给 VOFA+ |
+| MotorTask | 512 | 4 | 1 ms | 夹爪、四轮、爬楼、RS02 升降和 CAN2 组帧 |
+| VofaTask | 512 | 1 | 20 ms | USART1 输出摇杆及四轮波形 |
 | RemoteTask | 256 | 4 | 2 ms | 调 `RC_Receive()`，维持 UART7 DMA 接收 |
 
 新增任务见 `AGENTS.md` 第 3 节。`configMAX_PRIORITIES = 8`，可用 0–7。
@@ -197,7 +203,7 @@ arm-none-eabi-nm build/Debug/BR.elf | grep rx_buff
 6. **DMA 缓冲区不能放 DTCM**：当前链接脚本 `.bss` 全在 DTCMRAM，
    而 DMA1/DMA2 访问不到 DTCM。以后加 DMA 时，缓冲区要放到 RAM_D1/RAM_D2
    （在链接脚本里新增段并用 `__attribute__((section(...)))` 指定）。
-7. 后续整合麦轮控制时，遵守第 2.5 节的 CAN2 组帧约定。
+7. 合并底盘更新时，保留第 2.5 节的 CAN2 组帧顺序和低电平供电配置。
 
 ## 6. 自测工程（`Test/`）
 
@@ -230,7 +236,7 @@ cmake --build build/Debug-Test --target br_fdcan_bringup
 | FreeRTOS 内核位置 | `FreeRTOS/` 自带一份 | `Middlewares/FreeRTOS-Kernel`（LTS 202604.01 / V11.3.1） |
 | 内核构建 | `FreeRTOS/CMakeLists.txt` 直接编源码 | `FreeRTOS/CMakeLists.txt` 编成 `freertos_kernel` 静态库 |
 | RTOS 开关 | `R1_START_FREERTOS`，默认 OFF | `BR_START_FREERTOS`，默认 ON |
-| 任务集 | 6 个业务任务（遥控/IMU/底盘/机械臂/电机发送/调试） | StartTask、DebugTask、MotorTask、RemoteTask |
+| 任务集 | 6 个业务任务（遥控/IMU/底盘/机械臂/电机发送/调试） | StartTask、DebugTask、MotorTask、RemoteTask、VofaTask |
 | 外设 | UART7+DMA、SPI2(IMU)、USB CDC、TIM3 PWM | 5×UART、3×FDCAN，UART7 DMA，无 SPI/USB/PWM |
 | `printf` | 未实现 | 未实现 |
 | CubeMX 固件包 | FW_H7 V1.12.1 | FW_H7 V1.13.1 |

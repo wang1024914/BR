@@ -10,7 +10,7 @@
 #include "Sky_lift.h"
 
 static Sky_Pickup_Status_t s_pickup;
-static uint32_t s_step_ms, s_settle_ms;
+static uint32_t s_step_ms;
 static float s_sync_position_rad;
 static const float rear_mm = SKY_PICKUP_EXTENSION_MM - SKY_PICKUP_RETRACT_MM;
 static bool s_retract_paused;
@@ -28,7 +28,6 @@ static void Enter(Sky_Pickup_State_t state)
     else if (s_pickup.state == SKY_PICKUP_RETRACT) { s_pickup.retract_ms = now - s_step_ms; }
     s_pickup.state = state;
     s_step_ms = now;
-    s_settle_ms = 0U;
     s_retract_paused = false;
 }
 
@@ -166,16 +165,15 @@ static bool StartPlacement(bool tower)
     if (tower)
     {
         ready = ready && grip.homed && grip.state == SKY_GRIPPER_OPEN &&
-                axis.position_mm >= SKY_PICKUP_EXTENSION_MM - SKY_EXTENSION_TOL_MM;
+                axis.position_mm >= SKY_PICKUP_EXTENSION_MM - SKY_PLACE_RETURN_TOL_MM;
     }
     else
     {
-        ready = ready && grip.contact && ExtensionAt(&axis, rear_mm, SKY_EXTENSION_TOL_MM) &&
-                AtPickupHeight(&lift) && WristAtCarryAngle(wrist.output_position_rad);
+        ready = ready && grip.contact && ExtensionAt(&axis, rear_mm, SKY_PLACE_RETURN_TOL_MM);
     }
     if (!ready)
     {
-        s_pickup.error = 6;
+        if (s_pickup.state != SKY_PICKUP_FAULT) { s_pickup.error = 6; }
         return false;
     }
     if (Sky_Wrist_SetMotorAngleRad(tower ? SKY_WRIST_STARTUP_RAD : SKY_PLACE_WRIST_RAD) != DM4310_V12_OK ||
@@ -214,13 +212,6 @@ void Sky_Pickup_Cancel(void)
 void Sky_Pickup_GetStatus(Sky_Pickup_Status_t *out)
 {
     if (out != NULL) { *out = s_pickup; }
-}
-
-static bool Settled(bool ready, uint32_t now, uint32_t duration_ms)
-{
-    if (!ready) { s_settle_ms = 0U; return false; }
-    if (s_settle_ms == 0U) { s_settle_ms = now; }
-    return now - s_settle_ms >= duration_ms;
 }
 
 void Sky_Pickup_Update(void)
@@ -262,8 +253,7 @@ void Sky_Pickup_Update(void)
         Advance(Sky_Wrist_SetMotorAngleRad(SKY_PICKUP_WRIST_GRAB_RAD) == DM4310_V12_OK, SKY_PICKUP_TILT);
         break;
     case SKY_PICKUP_TILT:
-        if (Settled(fabsf(wrist.output_position_rad - SKY_PICKUP_WRIST_GRAB_RAD) <= SKY_PICKUP_GRAB_TOL_RAD,
-                    now, SKY_PICKUP_SETTLE_MS))
+        if (fabsf(wrist.output_position_rad - SKY_PICKUP_WRIST_GRAB_RAD) <= SKY_PICKUP_GRAB_TOL_RAD)
         {
             Advance(Sky_Gripper_Close() == M2006_OK, SKY_PICKUP_CLOSE);
         }
@@ -309,19 +299,17 @@ void Sky_Pickup_Update(void)
         break;
     }
     case SKY_PICKUP_RETRACT:
-        if (s_retract_paused)
+        if (!at_height)
         {
-            if (!Settled(at_height, now, SKY_PICKUP_RETRACT_RESUME_MS)) { break; }
+            if (!s_retract_paused && M2006_HoldPosition(M3508_EXTENSION_ID, 0.0f) != M2006_OK) { Fail(3); break; }
+            s_retract_paused = true;
+        }
+        else if (s_retract_paused)
+        {
             if (M2006_SetLinearMm(M3508_EXTENSION_ID, rear_mm) != M2006_OK) { Fail(3); break; }
             s_retract_paused = false;
         }
-        else if (!at_height)
-        {
-            if (M2006_HoldPosition(M3508_EXTENSION_ID, 0.0f) != M2006_OK) { Fail(3); break; }
-            s_settle_ms = 0U;
-            s_retract_paused = true;
-        }
-        else if (ExtensionAt(&axis, rear_mm, SKY_EXTENSION_TOL_MM)) { Enter(SKY_PICKUP_DONE); }
+        else if (ExtensionAt(&axis, rear_mm, SKY_PLACE_RETURN_TOL_MM)) { Enter(SKY_PICKUP_DONE); }
         break;
     /* 塔上取块：竖直升高、前伸，再落腕夹紧。 */
     case SKY_TOWER_UPRIGHT:
@@ -334,15 +322,17 @@ void Sky_Pickup_Update(void)
         break;
     case SKY_TOWER_CLOSE:
         if (grip.state != SKY_GRIPPER_GRIPPING) { break; }
-        if (!grip.contact) { Fail(4); }
-        else { Advance(Sky_Lift_MoveBelowTop(SKY_TOWER_LIFT_MARGIN_RAD), SKY_TOWER_LIFT); }
+        if (!grip.contact) { Fail(4); break; }
+        s_sync_position_rad = lift.position_rad + SKY_LIFT_MM_TO_RAD(SKY_TOWER_SYNC_RISE_MM);
+        Advance(Sky_Lift_MoveBelowTop(SKY_TOWER_LIFT_MARGIN_RAD), SKY_TOWER_LIFT);
         break;
     case SKY_TOWER_LIFT:
-        if (lift.state != SKY_LIFT_HOLDING) { break; }
+        if (lift.state != SKY_LIFT_HOLDING && lift.position_rad < s_sync_position_rad) { break; }
         Advance(Sky_Wrist_SetMotorAngleRad(SKY_TOWER_WRIST_RAD) == DM4310_V12_OK, SKY_TOWER_TILT);
         break;
     case SKY_TOWER_TILT:
-        if (fabsf(wrist.output_position_rad - SKY_TOWER_WRIST_RAD) <= SKY_PICKUP_LEVEL_TOL_RAD) { Enter(SKY_TOWER_WAIT); }
+        if (lift.state == SKY_LIFT_HOLDING &&
+            fabsf(wrist.output_position_rad - SKY_TOWER_WRIST_RAD) <= SKY_PICKUP_LEVEL_TOL_RAD) { Enter(SKY_TOWER_WAIT); }
         break;
     case SKY_TOWER_WAIT:  // 留给 A/B 翻转，第二次触发后再放回
         break;
@@ -359,14 +349,22 @@ void Sky_Pickup_Update(void)
     case SKY_PLACE_POSITION:
     {
         const bool tower = s_pickup.state == SKY_TOWER_RAISE;
-        if (lift.state != SKY_LIFT_HOLDING || !Chassis_Lift_At(SKY_TOWER_CHASSIS_MM)) { break; }
+        if (s_pickup.state != SKY_PLACE_POSITION)
+        {
+            /* 进入越塔高度即可前伸，两套升降各自继续完成保持接管。 */
+            const float margin = tower ? SKY_PLACE_TOP_MARGIN_RAD : SKY_PLACE_APPROACH_RAD;
+            if (lift.top_reference_rad - lift.position_rad > margin + SKY_LIFT_LOW_TOL_RAD ||
+                !Chassis_Lift_NearTarget(SKY_TOWER_CHASSIS_MM)) { break; }
+        }
+        else if (lift.state != SKY_LIFT_HOLDING || !Chassis_Lift_At(SKY_TOWER_CHASSIS_MM)) { break; }
         /* 塔上取块时腕部竖直，带块放置时须等腕部和翻转轴调平。 */
         if (!tower && (!flip.enabled || fabsf(flip.angle_error_rad) > SKY_PICKUP_FLIP_TOL_RAD ||
             fabsf(wrist.output_position_rad - SKY_PLACE_WRIST_RAD) > SKY_PICKUP_LEVEL_TOL_RAD)) { break; }
         if (s_pickup.state == SKY_PLACE_POSITION) { Advance(Sky_Gripper_Open() == M2006_OK, SKY_PLACE_RELEASE); }
         else
         {
-            Advance(M2006_SetLinearMm(M3508_EXTENSION_ID, SKY_PLACE_EXTENSION_MM) == M2006_OK,
+            const float rev = SKY_PLACE_EXTENSION_MM / M3508_MM_PER_OUTPUT_REV;
+            Advance(M2006_SetPositionRevScaled(M3508_EXTENSION_ID, rev, tower ? 1.0f : M3508_PLACE_SPEED_SCALE) == M2006_OK,
                     tower ? SKY_TOWER_EXTEND : SKY_PLACE_EXTEND);
         }
         break;
@@ -376,7 +374,8 @@ void Sky_Pickup_Update(void)
     {
         const bool tower = s_pickup.state == SKY_TOWER_EXTEND;
         const float target = tower ? SKY_WRIST_STARTUP_RAD : SKY_PLACE_WRIST_RAD;
-        if (lift.state != SKY_LIFT_HOLDING ||
+        const float margin = tower ? SKY_PLACE_TOP_MARGIN_RAD : SKY_PLACE_APPROACH_RAD;
+        if (lift.top_reference_rad - lift.position_rad > margin + SKY_LIFT_CAPTURE_RAD ||
             fabsf(wrist.output_position_rad - target) > SKY_PICKUP_LEVEL_TOL_RAD) { Fail(5); break; }
         if (!ExtensionAt(&axis, SKY_PLACE_EXTENSION_MM, SKY_PLACE_EXTENSION_TOL_MM) ||
             !Chassis_Lift_At(SKY_TOWER_CHASSIS_MM)) { break; }
@@ -391,15 +390,15 @@ void Sky_Pickup_Update(void)
         Advance(Sky_Wrist_SetMotorAngleRad(SKY_WRIST_STARTUP_RAD) == DM4310_V12_OK, SKY_PLACE_UPRIGHT);
         break;
     case SKY_PLACE_UPRIGHT:
-        if (grip.state != SKY_GRIPPER_OPEN ||
-            fabsf(wrist.output_position_rad - SKY_WRIST_STARTUP_RAD) > SKY_PICKUP_GRAB_TOL_RAD) { break; }
+        if (grip.gap_mm < SKY_PLACE_RELEASE_GAP_MM && grip.state != SKY_GRIPPER_OPEN) { break; }
+        if (fabsf(wrist.output_position_rad - SKY_WRIST_STARTUP_RAD) > SKY_PICKUP_GRAB_TOL_RAD) { break; }
         Enter(SKY_PLACE_RETRACT);
         if (M2006_SetLinearMm(M3508_EXTENSION_ID, SKY_PLACE_RETURN_MM) != M2006_OK ||
             !Sky_Lift_MoveBelowTop(SKY_LIFT_TOP_TO_LOW_RAD) ||
             (!Chassis_Lift_At(0.0f) && !Chassis_Lift_Move(0.0f))) { Fail(3); }
         break;
     case SKY_PLACE_RETRACT:
-        if (ExtensionAt(&axis, SKY_PLACE_RETURN_MM, SKY_EXTENSION_TOL_MM)) { Enter(SKY_PLACE_LOWER); }
+        if (ExtensionAt(&axis, SKY_PLACE_RETURN_MM, SKY_PLACE_RETURN_TOL_MM)) { Enter(SKY_PLACE_LOWER); }
         break;
     case SKY_PLACE_LOWER:
         if (lift.state == SKY_LIFT_HOLDING && Chassis_Lift_At(0.0f)) { Enter(SKY_PICKUP_DONE); }

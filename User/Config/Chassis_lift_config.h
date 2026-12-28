@@ -11,7 +11,7 @@
 #define LIFT_FEEDBACK_MS        25U  // 反馈时限，ms，>控制周期；减小更早判失联
 #define LIFT_START_LEAD_MM     1.2f  // 公共目标领先最慢角的上限，mm，>0；调小减弱追赶
 #define LIFT_TIMEOUT_MS      45000U  // 单程时限，ms，>0；超时后请求零速
-#define LIFT_SETTLE_MS         250U  // 四角连续到位时间，ms，>0；增大使保持接管更晚
+#define LIFT_SETTLE_MS          40U  // 四角连续到位时间，ms，>0；增大使保持接管更晚
 #define LIFT_SETTLE_RAD_S     0.10f  // 判稳时滤波速度上限，rad/s，>0；增大可容忍更多测速波动
 #define LIFT_SETTLE_SPAN_MM   0.15f  // 判稳窗口内单角高度极差，mm，0..到位容差；减小要求更平稳
 #define LIFT_MAX_SKEW_MM       6.0f  // 四角最大允许高度差，mm，>0；超出则停止推进

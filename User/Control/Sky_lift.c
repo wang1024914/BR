@@ -13,6 +13,7 @@ static uint32_t s_window_loaded_ms, s_window_samples, s_last_position_stamp, s_n
 static float s_window_start_position;
 static float s_filtered_velocity, s_hold_integral;
 static bool s_velocity_valid, s_seating;
+static uint32_t s_settle_duration_ms;
 static float s_move_target_rad;
 
 static float Clamp(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
@@ -48,6 +49,7 @@ void Sky_Lift_Init(void)
     s_planned_speed = s_home_start = s_move_target_rad = 0.0f;
     s_filtered_velocity = s_hold_integral = 0.0f;
     s_velocity_valid = s_seating = false;
+    s_settle_duration_ms = SKY_LIFT_SETTLE_MS;
     WindowReset(0.0f, s_last_ms);
     if (!DM4340P_Init()) { s_lift.state = SKY_LIFT_FAULT; s_lift.error = SKY_LIFT_ERROR_CAN; }
 }
@@ -86,6 +88,7 @@ bool Sky_Lift_MoveBelowTop(float offset_rad)
         s_planned_speed = 0.0f;
     }
     s_seating = offset_rad == SKY_PLACE_TOP_MARGIN_RAD && target_rad < s_lift.position_rad;
+    s_settle_duration_ms = s_seating ? SKY_PLACE_SETTLE_MS : SKY_LIFT_FEEDBACK_SETTLE_MS;
     s_move_target_rad = target_rad;
     s_settle_ms = 0U;
     s_phase_ms = HAL_GetTick();
@@ -218,9 +221,12 @@ void Sky_Lift_Update(bool extension_clear)
         }
         else
         {
-            /* 塔上预抬和落座共用短减速段，末端速度不变。 */
-            const bool tower_rise = s_move_target_rad == s_lift.top_reference_rad - SKY_TOWER_LIFT_MARGIN_RAD;
-            const float slow_zone = (s_seating || tower_rise) ? SKY_PLACE_SLOW_RAD : SKY_LIFT_APPROACH_RAD;
+            /* 放置和预抬缩短慢行段，末端速度不变。 */
+            float slow_zone = SKY_LIFT_APPROACH_RAD;
+            if (s_seating) { slow_zone = SKY_PLACE_SLOW_RAD; }
+            else if (s_move_target_rad == s_lift.top_reference_rad - SKY_PLACE_APPROACH_RAD ||
+                     s_move_target_rad == s_lift.top_reference_rad - SKY_PLACE_TOP_MARGIN_RAD) { slow_zone = SKY_PLACE_RAISE_SLOW_RAD; }
+            else if (s_move_target_rad == s_lift.top_reference_rad - SKY_TOWER_LIFT_MARGIN_RAD) { slow_zone = SKY_TOWER_LIFT_SLOW_RAD; }
             const float approach = fmaxf(0.0f, fabsf(error) - slow_zone);
             const float slow = SKY_LIFT_APPROACH_RAD_S;
             const float speed = sqrtf(slow * slow + 2.0f * SKY_LIFT_ACCEL_RAD_S2 * approach);
@@ -229,14 +235,24 @@ void Sky_Lift_Update(bool extension_clear)
     }
     else if (s_lift.state == SKY_LIFT_SETTLING)
     {
-        /* 低位保留原判稳时间，只有拾取终点使用较宽的位置容差。 */
-        const bool final = s_move_target_rad == s_lift.top_reference_rad - SKY_PICKUP_TOP_MARGIN_RAD;
-        const uint32_t settle_ms = s_seating ? SKY_PLACE_SETTLE_MS :
-            (s_move_target_rad == s_lift.low_target_rad ? SKY_LIFT_SETTLE_MS : SKY_PICKUP_HEIGHT_SETTLE_MS);
-        if (AtRest(final ? SKY_PICKUP_HEIGHT_TOL_RAD : SKY_LIFT_LOW_TOL_RAD))
+        /* 落座看连续的新反馈，不等保持环的速度滤波衰减。 */
+        bool stable;
+        if (s_seating)
+        {
+            const float above = motor.position_rad - s_move_target_rad;
+            stable = above >= -SKY_LIFT_LOW_TOL_RAD && above <= SKY_PLACE_HIGH_TOL_RAD &&
+                     fabsf(motor.velocity_rad_s) <= SKY_LIFT_SETTLE_SPEED_RAD_S &&
+                     now - motor.last_position_ms < SKY_PLACE_SETTLE_MS && now - motor.last_feedback_ms < SKY_PLACE_SETTLE_MS;
+        }
+        else
+        {
+            const bool final = s_move_target_rad == s_lift.top_reference_rad - SKY_PICKUP_TOP_MARGIN_RAD;
+            stable = AtRest(final ? SKY_PICKUP_HEIGHT_TOL_RAD : SKY_LIFT_LOW_TOL_RAD);
+        }
+        if (stable)
         {
             if (s_settle_ms == 0U) { s_settle_ms = now; }
-            if (now - s_settle_ms >= settle_ms) { s_lift.state = SKY_LIFT_HOLDING; }
+            if (now - s_settle_ms >= s_settle_duration_ms) { s_lift.state = SKY_LIFT_HOLDING; }
         }
         else { s_settle_ms = 0U; }
         if (now - s_phase_ms > SKY_LIFT_SETTLE_TIMEOUT_MS && s_lift.state == SKY_LIFT_SETTLING)
@@ -329,6 +345,7 @@ void Sky_Lift_Update(bool extension_clear)
                 s_lift.state = SKY_LIFT_DESCENDING;
                 s_lift.command_rad = motor.position_rad;
                 s_planned_speed = 0.0f;
+                s_settle_duration_ms = SKY_LIFT_SETTLE_MS;
                 s_settle_ms = 0U;
                 s_phase_ms = now;
                 s_lift.torque_nm = 0.0f;

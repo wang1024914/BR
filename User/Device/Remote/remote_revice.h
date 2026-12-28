@@ -19,7 +19,7 @@ typedef union
         int16_t E;            /* ch[5]  开关 E */
         int16_t F;            /* ch[6]  开关 F */
         int16_t B;            /* ch[7]  开关 B */
-        int16_t C;            /* ch[8]  通道9，自复位按键，-100~100 */
+        int16_t C;            /* ch[8]  通道9，自复位按键，松开 0、按下 1 */
         int16_t S2;           /* ch[9]  旋钮 S2 */
         int16_t D;            /* ch[10] 开关 D */
         int16_t S1;           /* ch[11] 旋钮 S1 */

@@ -2,6 +2,8 @@
 #include "Sky_extension.h"
 #include "Sky_lift.h"
 #include "Sky_pickup.h"
+#include "climb.h"
+#include "climb_config.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -198,11 +200,16 @@ void Sky_Wrist_Update(void)
     const float error_rad = s_target_motor_rad - s_command_motor_rad;
     const bool level_target = s_target_motor_rad == SKY_PICKUP_WRIST_LEVEL_RAD;
     const bool loaded_level = level_target && s_state == SKY_GRIPPER_GRIPPING && s_contact;
-    if (s_state == SKY_GRIPPER_OPEN &&
+    if (s_state == SKY_GRIPPER_OPEN && s_target_motor_rad == SKY_WRIST_STARTUP_RAD && error_rad > SKY_PICKUP_TILT_SLOW_RAD)
+    {
+        speed_rad_s = SKY_WRIST_STARTUP_SPEED_RAD_S;
+    }
+    else if (s_state == SKY_GRIPPER_OPEN &&
         (s_target_motor_rad == SKY_PICKUP_WRIST_GRAB_RAD || s_target_motor_rad == SKY_PLACE_WRIST_RAD) &&
         error_rad < -SKY_PICKUP_TILT_SLOW_RAD)
     {
-        speed_rad_s = SKY_PICKUP_TILT_SPEED_RAD_S;
+        speed_rad_s = s_target_motor_rad == SKY_PLACE_WRIST_RAD ?
+                      SKY_TOWER_LOWER_SPEED_RAD_S : SKY_PICKUP_TILT_SPEED_RAD_S;
     }
     else if (loaded_level || s_target_motor_rad == SKY_TOWER_WRIST_RAD)
     {
@@ -313,7 +320,7 @@ static void update_contact(const M2006_State_t *state, uint32_t now, uint32_t dt
     }
     s_stall_ms += dt;
     if (slow) { s_current_sum += state->current_a * dt; }
-    if (s_stall_ms < SKY_GRIPPER_STALL_MS) { return; }
+    if (s_stall_ms < (s_contact ? SKY_GRIPPER_HOLD_WINDOW_MS : SKY_GRIPPER_STALL_MS)) { return; }
 
     s_contact_avg_a = s_current_sum / s_stall_ms;
     const bool reached = at_target(state, s_target_closure_mm);
@@ -453,7 +460,7 @@ static void Sky_Gripper_UpdateStateMachine(void)
             enter_state(settled_state(s_target_closure_mm), now);
         }
         else if (elapsed > SKY_GRIPPER_MOVE_TIMEOUT_MS) { enter_fault(); }
-        else if (s_state == SKY_GRIPPER_CLOSING && elapsed > SKY_GRIPPER_STALL_IGNORE_MS)
+        else if (s_state == SKY_GRIPPER_CLOSING)
         {
             update_contact(&state, now, dt);
         }
@@ -622,18 +629,26 @@ typedef struct
     int16_t mode_gear;
     int16_t action_gear;
     bool start_pressed;
+    bool stop_pressed;
     bool forward;
     bool backward;
     uint32_t frame_count;
     uint32_t last_frame_ms;
 } Sky_RcSnapshot_t;
 
+typedef struct
+{
+    int16_t e, f;
+    Sky_Pickup_State_t step;
+    Sky_Gripper_State_e grip;
+    bool contact;
+} Sky_RcPress_t;
+
 volatile uint32_t sky_rc_presses, sky_rc_starts;
+static volatile Sky_RcPress_t sky_rc_last_press;
 static uint32_t s_rc_frame_count;
 static bool s_rc_online;
 static bool s_rc_baseline_valid;
-static int16_t s_pending_action;
-static uint32_t s_press_ms;
 static bool s_rc_forward;
 static bool s_rc_backward;
 
@@ -648,8 +663,9 @@ static void Sky_Rc_Snapshot(Sky_RcSnapshot_t *out)
     out->action_gear = Elrs.F;
     out->start_pressed = Elrs_CPressed != 0U;
     Elrs_CPressed = 0U;
-    out->forward = (Elrs.A == 1);                    // 通道5按键解码为 0/1
-    out->backward = (Elrs.B == SKY_RC_HIGH_GEAR);    // 通道8档位解码为 1/2/3
+    out->stop_pressed = Elrs.D != 0;
+    out->forward = Elrs.A != 0;
+    out->backward = Elrs.B != 0;
     out->frame_count = Elrs_FrameCount;
     out->last_frame_ms = Elrs_LastFrameMs;
 
@@ -684,12 +700,9 @@ static void Sky_Rc_Flip(const Sky_RcSnapshot_t *rc)
     (void)Sky_Angle_Flip(forward ? SKY_RC_FLIP_FORWARD_SIGN : -SKY_RC_FLIP_FORWARD_SIGN);
 }
 
-/* 1 kHz 遥控处理：首帧基准、失联保护、翻转和拾取。 */
-static void Sky_Rc_Process(void)
+/* 失联先停机，按键在本轮反馈更新后分发。 */
+static void Sky_Rc_CheckLink(Sky_RcSnapshot_t rc)
 {
-    Sky_RcSnapshot_t rc;
-    Sky_Rc_Snapshot(&rc);
-    if (rc.start_pressed) { sky_rc_presses++; }
     if (rc.frame_count == 0U) { return; }
 
     const uint32_t now = HAL_GetTick();
@@ -705,38 +718,52 @@ static void Sky_Rc_Process(void)
         {
             s_rc_online = false;
             s_rc_baseline_valid = false;
-            s_pending_action = 0;
+            Climb_Stop();
             if (s_started) { Sky_EmergencyStop(); }
         }
+    }
+}
 
+static void Sky_Rc_Process(Sky_RcSnapshot_t rc)
+{
+    static bool last_stop;
+    if (!s_rc_online) { return; }
+    const bool stop = rc.stop_pressed && !last_stop;
+    last_stop = rc.stop_pressed;
+    if (stop && s_rc_baseline_valid)
+    {
+        if (Climb_GetStage() == CLIMB_FAULT) { Climb_Init(); }
+        else { Climb_Stop(); }
         return;
     }
-
-    if (!s_controls_ready) { s_pending_action = 0; return; }
+    if (!s_controls_ready) { return; }
     Sky_Rc_Flip(&rc);
     if (!s_rc_baseline_valid)
     {
         s_rc_baseline_valid = true;
-        s_pending_action = 0;
         return;
     }
 
-    if (rc.mode_gear != SKY_RC_PICKUP_MODE_GEAR || rc.action_gear != s_pending_action ||
-        now - s_press_ms >= SKY_RC_ACTION_WINDOW_MS) { s_pending_action = 0; }
-    if (rc.start_pressed && rc.mode_gear == SKY_RC_PICKUP_MODE_GEAR)
-    {
-        s_pending_action = rc.action_gear;
-        s_press_ms = now;
-    }
-    if (!s_pending_action) { return; }
-
-    const bool place = s_pending_action == SKY_RC_PLACE_ACTION_GEAR;
-    const bool tower = s_pending_action == SKY_RC_HIGH_GEAR;
-    if (!tower && !place && s_pending_action != SKY_RC_PICKUP_ACTION_GEAR) { s_pending_action = 0; return; }
+    if (!rc.start_pressed) { return; }
     Sky_Pickup_Status_t pickup;
     Sky_Pickup_GetStatus(&pickup);
+    sky_rc_last_press = (Sky_RcPress_t){rc.mode_gear, rc.action_gear, pickup.state, s_state, s_contact};
+    sky_rc_presses++;
+    if (rc.mode_gear == CLIMB_MODE_STAIR)
+    {
+        if (Sky_Pickup_IsActive() || rc.stop_pressed) { return; }
+        if (rc.action_gear == CLIMB_ACTION_UP) { (void)Climb_Start(); }
+        else if (rc.action_gear == CLIMB_ACTION_DOWN) { (void)Climb_StartDown(); }
+        return;
+    }
+    if (rc.mode_gear != SKY_RC_PICKUP_MODE_GEAR || Climb_IsActive()) { return; }
+
+    const bool place = rc.action_gear == SKY_RC_PLACE_ACTION_GEAR;
+    const bool tower = rc.action_gear == SKY_RC_HIGH_GEAR;
+    const bool pick = rc.action_gear == SKY_RC_PICKUP_ACTION_GEAR;
+    if (!place && !tower && !pick) { return; }
     /* 复核通过也不自动续动，只有拾取完成后的新一次放置按键可以恢复。 */
-    if (place && rc.start_pressed && pickup.state == SKY_PICKUP_DONE &&
+    if (place && pickup.state == SKY_PICKUP_DONE &&
         s_hold_lost && s_stall_ms >= SKY_GRIPPER_STALL_MS)
     {
         M2006_State_t motor;
@@ -747,11 +774,10 @@ static void Sky_Rc_Process(void)
             s_stall_ms = 0U;
         }
     }
-    if (s_pending_action == SKY_RC_PICKUP_ACTION_GEAR && (s_state == SKY_GRIPPER_DISABLED ||
+    if (pick && (s_state == SKY_GRIPPER_DISABLED ||
         (pickup.state == SKY_PICKUP_FAULT && pickup.failed_step == SKY_PICKUP_CLOSE &&
          pickup.error == 4 && s_state == SKY_GRIPPER_GRIPPING)))
     {
-        s_pending_action = 0;
         /* 重连或空夹后只允许在低位单独回零，下一次按键再拾取。 */
         Sky_Lift_Status_t lift;
         Sky_Lift_GetStatus(&lift);
@@ -763,18 +789,15 @@ static void Sky_Rc_Process(void)
         return;
     }
 
-    /* 只等上一动作收尾或短时未就绪，不重复发送已接受或被拒绝的电机指令。 */
-    if (pickup.state == (place ? SKY_PICKUP_RETRACT : SKY_PLACE_LOWER)) { return; }
     const bool started = tower ? Sky_Tower_Trigger() : place ? Sky_Place_Start() : Sky_Pickup_Start();
-    if (started) { sky_rc_starts++; s_pending_action = 0; return; }
-    Sky_Pickup_GetStatus(&pickup);
-    if (pickup.error != 6 ||
-        (pickup.state != SKY_PICKUP_DONE && pickup.state != SKY_PICKUP_IDLE)) { s_pending_action = 0; }
+    if (started) { sky_rc_starts++; }
 }
 
 void Sky_Gripper_Update(void)
 {
-    Sky_Rc_Process();
+    Sky_RcSnapshot_t rc;
+    Sky_Rc_Snapshot(&rc);
+    Sky_Rc_CheckLink(rc);
     const Sky_Extension_State_t ext = Sky_Extension_Update(s_rc_frame_count != 0U && !s_rc_online);
     s_controls_ready = ext == SKY_EXT_HOLDING;
     const bool clear = ext == SKY_EXT_RETRACTING || s_controls_ready;
@@ -793,6 +816,7 @@ void Sky_Gripper_Update(void)
     Sky_Gripper_UpdateStateMachine();
     Sky_Wrist_Update();
     Sky_Pickup_Update();
+    Sky_Rc_Process(rc);
 
     /* ID1 自锁依赖 CAN 反馈，不依赖遥控。重新使能时以实测角为目标。 */
     M2006_State_t flip;

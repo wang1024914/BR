@@ -77,7 +77,7 @@ typedef struct
 /*
  * 使用约定：
  *   - M2006_Init() 在调度器启动前调用，注册 CAN 接收回调；
- *   - M2006_Update() 由 MotorTask 固定 1 kHz 调用，负责解析、闭环和发帧；
+ *   - MotorTask 每 1 ms 调用 M2006_UpdateWithWheels，按 CAN2_GROUP_TX_DIV 分频发送；
  *   - 其余 M2006_Set* / M2006_GetState() 建议在 MotorTask 或控制任务里调用，
  *     不要在中断里调用；跨任务并发写同一台电机时由调用者保证串行。
  */

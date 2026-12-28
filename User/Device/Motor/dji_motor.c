@@ -195,6 +195,23 @@ void CAN3_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode)
     DJI_CAN_Send_Motor(BSP_CAN_BUS_3, &can3_motor_data, motor, control_mode);
 }
 
+/*---------------------------------------------------------------按逻辑ID取3508对象---------------------------------------------------------------*/
+DJI_Motor_t *DJI_Motor_Get_M3508(uint8_t motor_id)
+{
+    switch (motor_id)
+    {
+        case 1U: return &motor_3508.ID1;
+        case 2U: return &motor_3508.ID2;
+        case 3U: return &motor_3508.ID3;
+        case 4U: return &motor_3508.ID4;
+        case 5U: return &motor_3508.ID5;
+        case 6U: return &motor_3508.ID6;
+        case 7U: return &motor_3508.ID7;
+        case 8U: return &motor_3508.ID8;
+        default: return NULL;
+    }
+}
+
 /*-----------------------------------------------------------更新电机累计机械角度-----------------------------------------------------------*/
 static void DJI_Motor_Total_Angle_Update(DJI_Motor_t *motor)
 {
@@ -269,14 +286,25 @@ static void DJI_Motor_CAN_RxCallback(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_
     if (motor != NULL)
     {
         DJI_Motor_Feedback_Update(motor, receive_message->data);
+        motor->last_rx_ms = HAL_GetTick();
     }
 }
 
 /*---------------------------------------------------------------DJI电机初始化---------------------------------------------------------------*/
 void DJI_Motor_Init(void)
 {
+    for (uint8_t id = 4U; id <= 7U; ++id)
+    {
+        can2_motor_data.feedback_map[id - 1U] = DJI_Motor_Get_M3508(id);
+    }
     /*三路CAN共用同一个DJI反馈解析函数，由BSP根据实际接收总线传入can_bus*/
     (void)BSP_CAN_RegisterRxCallback(BSP_CAN_BUS_1, DJI_Motor_CAN_RxCallback);
     (void)BSP_CAN_RegisterRxCallback(BSP_CAN_BUS_2, DJI_Motor_CAN_RxCallback);
     (void)BSP_CAN_RegisterRxCallback(BSP_CAN_BUS_3, DJI_Motor_CAN_RxCallback);
+}
+
+/* 四轮只计算电流，CAN2 两组电流帧统一由 M2006_UpdateWithWheels 发送。 */
+int16_t DJI_WheelCurrent(DJI_Motor_t *motor)
+{
+    return DJI_Motor_Control_Calc(motor, SPEED_CONTROL, M3508_OUTPUT_MAX);
 }

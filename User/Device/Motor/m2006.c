@@ -1,5 +1,6 @@
 #include "m2006.h"
 
+#include <math.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -9,7 +10,7 @@
 
 /*
  * M2006 + C610、M3508 + C620 共用设备层：
- *   - CAN 接收中断只把 0x201~0x208 反馈帧压入环形队列，协议解析放在 1 kHz 任务里；
+ *   - CAN 接收中断只把已配置的夹爪反馈帧压入环形队列，协议解析放在 1 kHz 任务里；
  *   - 发送按 0x200（ID 1~4）/0x1FF（ID 5~8）组帧，一帧带 4 台电机；
  *   - 反馈超时、未使能、无反馈时强制 0 电流；
  *   - 输出轴单位统一为 rev / rad / rad/s / A / N·m，减速比换算在驱动内完成。
@@ -115,6 +116,7 @@ typedef struct
     uint8_t motor_count;
     M2006_Motor_t motors[M2006_MAX_MOTORS];     //下标 = esc_id - 1
 
+    uint8_t tx_div;
     volatile BSP_CAN_Frame_t rx_queue[M2006_RX_QUEUE_SIZE]; //中断写入、任务读出
     volatile uint32_t rx_ms[M2006_RX_QUEUE_SIZE]; //按到达时刻计算离线时间，积压帧不刷新时间戳
     volatile uint8_t rx_head;                   //中断写
@@ -381,6 +383,16 @@ static void M2006_ComputeControl(M2006_Motor_t *motor)
             {
                 float speed = PID_Calc(&motor->position_pid, target, motor->position_rev);
                 if (speed * motor->position_speed_scale > 0.0f) { speed *= M2006_Abs(motor->position_speed_scale); }
+                if (motor->cfg.esc_id == M3508_EXTENSION_ID && motor->position_speed_scale > 1.0f && target > motor->position_rev)
+                {
+                    /* 按剩余转角制动，起步比例项已达限流时不积累额外推力。 */
+                    const float remaining = (target - motor->position_rev) * M2006_TWO_PI;
+                    speed = fminf(speed, sqrtf(2.0f * M3508_FORWARD_DECEL_RAD_S2 * remaining));
+                    if ((speed - motor->speed_rad_s) * motor->cfg.speed_kp >= motor->cfg.current_limit_a)
+                    {
+                        motor->speed_pid.iout = 0.0f;
+                    }
+                }
                 motor->speed_setpoint = M2006_Clamp(speed, -motor->cfg.speed_limit_rad_s,
                                                     motor->cfg.positive_position_limit_rad_s);
             }
@@ -506,6 +518,8 @@ static void M2006_RxCallback(BSP_CAN_Bus_e can_bus, const BSP_CAN_Frame_t *frame
         return;
     }
 
+    /* 四轮反馈由 DJI_Motor_CAN_RxCallback 接收，不占用夹爪队列。 */
+    if (!M2006_FindMotor((uint8_t)(frame->id - M2006_FEEDBACK_BASE))) { return; }
     head = s_m2006_bus.rx_head;
     next = (uint8_t)((head + 1U) & M2006_RX_QUEUE_MASK);
 
@@ -527,21 +541,8 @@ static void M2006_PollQueue(void)
         BSP_CAN_Frame_t frame = s_m2006_bus.rx_queue[s_m2006_bus.rx_tail];
         const uint32_t rx_ms = s_m2006_bus.rx_ms[s_m2006_bus.rx_tail];
         const uint8_t esc_id = (uint8_t)(frame.id - M2006_FEEDBACK_BASE);
-        M2006_Motor_t *motor;
-
         s_m2006_bus.rx_tail = (uint8_t)((s_m2006_bus.rx_tail + 1U) & M2006_RX_QUEUE_MASK);
-
-        if ((frame.id < M2006_FEEDBACK_FIRST) || (frame.id > M2006_FEEDBACK_LAST))
-        {
-            continue;
-        }
-
-        motor = M2006_FindMotor(esc_id);
-
-        if (motor != NULL)
-        {
-            M2006_ParseFeedback(motor, frame.data, rx_ms);
-        }
+        M2006_ParseFeedback(&s_m2006_bus.motors[esc_id - 1U], frame.data, rx_ms);
     }
 }
 
@@ -644,7 +645,7 @@ static bool M2006_BuildConfig(M2006_Config_t *cfg, const M2006_Hardware_t *hardw
             cfg->default_mode           = M2006_MODE_SPEED;
             cfg->current_limit_a        = M3508_CURRENT_LIMIT_A;
             cfg->speed_limit_rad_s      = M3508_SPEED_LIMIT_RAD_S;
-            cfg->positive_position_limit_rad_s = M3508_SPEED_LIMIT_RAD_S;
+            cfg->positive_position_limit_rad_s = M3508_SPEED_LIMIT_RAD_S * M3508_PLACE_SPEED_SCALE;
             cfg->position_deadband_rev  = M3508_POSITION_DEADBAND_MM / M3508_MM_PER_OUTPUT_REV;
             cfg->position_kp            = M3508_POSITION_KP;
             cfg->speed_kp               = M3508_SPEED_KP;
@@ -787,6 +788,9 @@ void M2006_UpdateWithWheels(const int16_t wheels[4])
         }
     }
 
+    /* 七台共线时闭环仍为 1 kHz，成对降频发送，给反馈留出带宽。 */
+    if (wheels && s_m2006_bus.tx_div) { --s_m2006_bus.tx_div; return; }
+    s_m2006_bus.tx_div = wheels ? CAN2_GROUP_TX_DIV - 1U : 0U;
     M2006_SendFrames(wheels);
 }
 

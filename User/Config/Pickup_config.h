@@ -17,7 +17,6 @@
 #define SKY_PICKUP_FLIP_RAD             ((SKY_WRIST_HORIZONTAL_RAD - SKY_PICKUP_WRIST_GRAB_RAD) * SKY_WRIST_GEAR_MOTOR_TEETH / SKY_WRIST_GEAR_OUTPUT_TEETH) // ID1 调平角，rad，正值逆时针；跟随拾取角，不计带载回正微调
 #define SKY_PICKUP_TOP_MARGIN_RAD       ((SKY_LIFT_TOP_TO_LOW_RAD + 0.10f) * 0.5f)  // 距上端偏移，rad，0..总行程；取低位与原高位中点，增大则降低
 #define SKY_PICKUP_HEIGHT_TOL_RAD       0.025f        // 拾取最终高度允许误差，rad，0..接管范围，增大可减小带载等待
-#define SKY_PICKUP_HEIGHT_SETTLE_MS     150U          // 拾取、放置和塔上翻转非低位连续稳定时间，ms，>0，减小可提前报告到位
 #define SKY_PICKUP_SYNC_RISE_RAD        1.2f          // 夹紧后 4340P 实测上升行程，rad，>0 且小于剩余行程，增大则推迟回正和翻转
 #define SKY_PICKUP_TILT_SPEED_RAD_S     1.5f          // 空爪下倾速度，rad/s，>0，增大缩短下倾时间，末段恢复普通速度
 #define SKY_PICKUP_LEVEL_SPEED_RAD_S    1.10f         // 4310 带载回正速度，rad/s，>0，增大可加快回正，过快会触发跟踪偏差保护
@@ -32,17 +31,18 @@
 #define SKY_PICKUP_LEVEL_KI             4.0f          // 带载回正跟踪误差积分，N·m/(rad·s)，>=0；增大补偿更快，0关闭
 #define SKY_PICKUP_LEVEL_LIMIT_NM       0.4f          // 额外补偿上限，N·m，0..T_MAX；增大可抵消更大负载
 #define SKY_PICKUP_FLIP_TOL_RAD         0.04f         // ID1 角度到位误差，rad，>0；增大更易判定到位
-#define SKY_PICKUP_SETTLE_MS            120U          // 下倾后夹紧前的角度判稳时间，ms，>0；增大可减少瞬时误判
-#define SKY_PICKUP_RETRACT_RESUME_MS     60U          // 回缩暂停后升降重新到位的保持时间，ms，>0；减小可提前续动
 #define SKY_PICKUP_STEP_TIMEOUT_MS      60000U        // 每个动作的最大等待时间，ms，>0；增大允许动作更慢
 /*============================== 天空方块放置 ==============================*/
 #define SKY_TOWER_CHASSIS_MM            260.0f       // 放置和塔上翻转共用底盘高度，mm，0..314；增大须重新标定落座高度
 #define SKY_PLACE_APPROACH_RAD          0.10f        // 前伸时距上端偏移，rad，0..落座偏移；增大则降低越塔高度
-#define SKY_PLACE_SLOW_RAD              0.12f        // 4340P 落座慢速段，rad，接管范围至正常慢速范围；减小会推迟减速
-#define SKY_PLACE_SETTLE_MS             80U          // 落座后开爪前连续到位时间，ms，>0；减小可提前开爪，过短易受瞬时波动影响
-#define SKY_PLACE_OPEN_SPEED_SCALE      2.5f         // 放置张爪速度倍率，无量纲，>0，1 为原速；增大可缩短减速段，过大会增加末端冲击
+#define SKY_PLACE_RAISE_SLOW_RAD        0.12f        // 4340P 放置上升末段慢行范围，rad，接管范围至正常慢速范围；减小会推迟减速
+#define SKY_PLACE_SLOW_RAD              0.07f        // 4340P 落座慢速段，rad，接管范围至正常慢速范围；减小会推迟减速
+#define SKY_PLACE_HIGH_TOL_RAD          0.030f       // 落座时高于目标的容差，rad，0..接管范围；增大可提前开爪，当前约 0.48 mm
+#define SKY_PLACE_SETTLE_MS             30U          // 落座开爪判稳时间，ms，>位置反馈周期；减小可提前开爪
+#define SKY_PLACE_OPEN_SPEED_SCALE      3.0f         // 放置张爪速度倍率，无量纲，>0，1 为原速；增大可缩短减速段，过大会增加末端冲击
 #define SKY_PLACE_RELEASE_GAP_MM        260.0f       // 松爪回转名义开口，mm，须大于块宽且不超过全开间距；调小可提前回转，但会减小侧向余量
 #define SKY_PLACE_RETURN_MM            SKY_PICKUP_EXTENSION_MM // 松爪后与下降同步的回缩目标，mm，-75..0；增大则回缩更少
+#define SKY_PLACE_RETURN_TOL_MM         2.0f         // 放置回缩到位误差，mm，0..5；增大更易结束回缩，但会减小横杆余量
 #ifndef SKY_PLACE_EXTENSION_MM
 #define SKY_PLACE_EXTENSION_MM          0.0f         // 放置伸缩坐标，mm，-75..0；0 为最外侧，减小则向内
 #endif
@@ -51,17 +51,21 @@
 #ifndef SKY_PLACE_LIFT_MM_PER_REV
 #define SKY_PLACE_LIFT_MM_PER_REV       100.0f       // 4340P 输出轴每转对应的竖直行程，mm/rev，>0；5M × 20 齿，按同步带直传
 #endif
+#define SKY_LIFT_MM_TO_RAD(mm)          ((mm) * 6.28318530718f / SKY_PLACE_LIFT_MM_PER_REV) // 4340P 行程换算，mm 转 rad；每转行程增大时所需转角减小
 #ifndef SKY_PLACE_TOP_MARGIN_RAD
-#define SKY_PLACE_TOP_MARGIN_RAD        (SKY_PLACE_DROP_MM * 6.28318530718f / SKY_PLACE_LIFT_MM_PER_REV) // 距物理最高点的松爪转角，rad，前伸偏移..软件低位偏移
+#define SKY_PLACE_TOP_MARGIN_RAD        SKY_LIFT_MM_TO_RAD(SKY_PLACE_DROP_MM) // 距物理最高点的松爪转角，rad，前伸偏移..软件低位偏移
 #endif
 #ifndef SKY_PLACE_WRIST_RAD
 #define SKY_PLACE_WRIST_RAD             SKY_PICKUP_WRIST_LEVEL_RAD // 放置水平角，rad，腕部软限位内；增大则上抬
 #endif
 
 /*============================== 塔上翻转 ==============================*/
-#define SKY_TOWER_CLOSE_SPEED_SCALE     2.0f         // 塔上夹紧速度倍率，无量纲，>0；增大可缩短闭合减速段，仍受 ID2 限速约束
+#define SKY_TOWER_LOWER_SPEED_RAD_S     2.4f         // 4310 空爪落腕速度，rad/s，>0；增大可缩短落腕时间，末段仍慢行
+#define SKY_TOWER_CLOSE_SPEED_SCALE     2.5f         // 塔上夹紧速度倍率，无量纲，>0；增大可缩短闭合减速段，仍受 ID2 限速约束
 #define SKY_TOWER_TILT_DEG              40.0f        // 夹爪从水平向上转角，°，0..竖直角；增大则翻转空间增大
 #define SKY_TOWER_RISE_RAD              1.2f         // 4340P 预抬量，rad，>0；增大则抬得更高，最高到前伸高度
+#define SKY_TOWER_SYNC_RISE_MM          10.0f        // 4340P 实测预抬行程，mm，0..总预抬量；增大则推迟 4310 上转
+#define SKY_TOWER_LIFT_SLOW_RAD         0.07f        // 预抬末段慢行范围，rad，接管范围至总预抬量；减小则推迟减速
 #define SKY_TOWER_LIFT_MARGIN_RAD       fmaxf(SKY_PLACE_APPROACH_RAD, SKY_PLACE_TOP_MARGIN_RAD - SKY_TOWER_RISE_RAD) // 预抬后距上端的转角，rad，不小于前伸余量；调大预抬量会减小此值
 #define SKY_TOWER_WRIST_RAD             (SKY_PLACE_WRIST_RAD + SKY_TOWER_TILT_DEG * 0.01745329252f * SKY_WRIST_GEAR_OUTPUT_TEETH / SKY_WRIST_GEAR_MOTOR_TEETH) // 4310 绝对角，rad，须在软限位内；随上抬角增大
 #endif

@@ -7,12 +7,19 @@
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Alogorithm/pid.c
 
-    BSP/bsp_can.c
-    Control/Chassis_lift.c
     Control/Sky_extension.c
     Control/Sky_gripper.c
     Control/Sky_lift.c
     Control/Sky_pickup.c
+
+    BSP/bsp_can.c
+    Control/Chassis_lift.c
+    Control/Climb/climb.c
+
+    Config/board_config.c
+
+    Control/Chassis/chassis_control.c
+    Control/Chassis/mecanum.c
 
     Device/Motor/dji_motor.c
     Device/Motor/dm_motor.c
@@ -23,6 +30,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 
     Device/Remote/remote_control.c
     Device/Remote/remote_revice.c
+
+    ../vofa+/vofa.cpp
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
@@ -30,9 +39,14 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/BSP
     ${CMAKE_CURRENT_SOURCE_DIR}/Config
     ${CMAKE_CURRENT_SOURCE_DIR}/Control
+    ${CMAKE_CURRENT_SOURCE_DIR}/Control/Climb
+    ${CMAKE_CURRENT_SOURCE_DIR}/Control/Chassis
     ${CMAKE_CURRENT_SOURCE_DIR}/Device/Motor
     ${CMAKE_CURRENT_SOURCE_DIR}/Device/Remote
+    ${CMAKE_CURRENT_SOURCE_DIR}/../vofa+
 )
+
+target_link_libraries(${CMAKE_PROJECT_NAME} m)
 
 # FreeRTOS 应用层：只在使用 RTOS 时编译并链接内核
 if(BR_START_FREERTOS)

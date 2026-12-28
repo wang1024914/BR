@@ -33,6 +33,7 @@ typedef struct
     uint8_t temperature;                //电机温度
     uint8_t first_receive;              //首次接收标志
 
+    volatile uint32_t last_rx_ms;       // 最近收到反馈的系统时间，ms
     int16_t target_speed;               //目标转速
     int32_t target_ecd;                 //目标累计角度
     int16_t current_out;                //最终发送输出
@@ -73,5 +74,9 @@ void DJI_Motor_Init(void);
 void CAN1_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode);
 void CAN2_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode);
 void CAN3_Send_DJI_Motor(DJI_Motor_t *motor, DJI_Control_Mode_e control_mode);
+
+DJI_Motor_t *DJI_Motor_Get_M3508(uint8_t motor_id);
+
+int16_t DJI_WheelCurrent(DJI_Motor_t *motor);
 
 #endif

@@ -24,7 +24,8 @@
 #define SKY_LIFT_OVERSPEED_RATIO       1.6f            // 抑制顺向驱动的速度门槛倍数，>=1；不是独立硬件限速
 #define SKY_LIFT_TOP_TO_LOW_RAD        18.51617194f    // 从物理上端到软件低位的输出轴转角，rad，>0；=16.03910065-(-2.47707129)，增大会降得更低
 #define SKY_LIFT_LOW_TOL_RAD           0.015f          // 升降位置到位容差，rad，>0；减小要求更精确
-#define SKY_LIFT_SETTLE_MS             500U            // 升降稳定时间，ms；到位后持续保持
+#define SKY_LIFT_SETTLE_MS             500U            // 上电回零后低位判稳时间，ms，>0；减小更早结束初始化
+#define SKY_LIFT_FEEDBACK_SETTLE_MS     20U             // 动作切换的低速观测窗口，ms，>=控制周期；增大可过滤瞬时低速
 #define SKY_LIFT_CAPTURE_RAD           0.030f          // 正常升降柔和接管范围，rad，>=到位容差；增大可更早退出运动斜坡
 #define SKY_LIFT_APPROACH_RAD          0.25f           // 正常升降的慢速接近范围，rad，>=接管范围；增大则更早减速
 #define SKY_LIFT_APPROACH_RAD_S        0.25f           // 正常升降末段目标速度上限，rad/s，>0；减小可减少末段来回纠偏
@@ -34,7 +35,7 @@
 #define SKY_LIFT_HOLD_I_LIMIT_NM       3.5f            // 保持积分限幅，N·m，0..总力矩限幅；增大允许补偿更大载荷
 #define SKY_LIFT_HOLD_DEADBAND_RAD     0.002f          // 保持位置死区，rad，0..到位容差；区内不积分、不作比例纠偏，仍保留负载支撑力矩
 #define SKY_LIFT_VELOCITY_FILTER_MS    40.0f           // 保持速度滤波时间常数，ms，>=0；增大减少反馈噪声但增加滞后
-#define SKY_LIFT_SETTLE_SPEED_RAD_S    0.06f           // 到位允许的滤波速度，rad/s，>0；速度稳定后才报告完成
+#define SKY_LIFT_SETTLE_SPEED_RAD_S    0.06f           // 到位速度上限，rad/s，>0；落座用实测速度，其余用滤波速度，调大更早判稳
 #define SKY_LIFT_SETTLE_TIMEOUT_MS     10000U          // 柔和保持收敛超时，ms，>0；超时锁定故障，不重新进入往返追赶
 #define SKY_LIFT_STALL_WINDOW_MS       300U           // 堵转判定窗口，ms；顶住至少此时间后判断
 #define SKY_LIFT_STALL_DELTA_RAD       0.015f          // 窗口内最大位置波动，rad，>=0；容许碰顶弹性振动，过大可能误判慢速卡滞

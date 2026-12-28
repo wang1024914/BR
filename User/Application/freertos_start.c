@@ -1,13 +1,19 @@
 #include "freertos_start.h"
 
-#include <string.h>
-
 #include "board_config.h"
+#include "chassis_control.h"
+#include "dji_motor.h"
 #include "m2006.h"
-#include "Chassis_lift.h"
 #include "dm4310_v12.h"
 #include "Sky_gripper.h"
+#include "Chassis_lift.h"
+#include "climb.h"
 #include "remote_revice.h"
+#include "vofa.h"
+
+#if DEBUG_BANNER_ENABLE || DEBUG_HEARTBEAT_ENABLE
+#include <string.h>
+#endif
 
 /*
  * 任务定义风格（与 2027Robocon/R1 保持一致，新增任务照此办理）：
@@ -22,11 +28,13 @@
 TaskHandle_t start_task_handle;
 static void StartTask(void *pvParameters);
 
+#if DEBUG_BANNER_ENABLE || DEBUG_HEARTBEAT_ENABLE
 #define DEBUG_TASK_STACK       512U
 #define DEBUG_TASK_PRIORITY    1U
 #define DEBUG_TASK_PERIOD_MS   10U
 TaskHandle_t debug_task_handle;
 static void DebugTask(void *pvParameters);
+#endif
 
 #define MOTOR_TASK_STACK       512U
 #define MOTOR_TASK_PRIORITY    4U
@@ -40,11 +48,21 @@ static void MotorTask(void *pvParameters);
 TaskHandle_t remote_task_handle;
 static void RemoteTask(void *pvParameters);
 
+#define VOFA_TASK_STACK        512U
+#define VOFA_TASK_PRIORITY     1U
+#define VOFA_TASK_PERIOD_MS    20U
+TaskHandle_t vofa_task_handle;
+static void VofaTask(void *pvParameters);
+
+#if DEBUG_HEARTBEAT_ENABLE
 #define DEBUG_HEARTBEAT_DIV    (DEBUG_HEARTBEAT_PERIOD_MS / DEBUG_TASK_PERIOD_MS)
 _Static_assert((DEBUG_HEARTBEAT_DIV > 0U),
                "DEBUG_HEARTBEAT_PERIOD_MS must not be smaller than DEBUG_TASK_PERIOD_MS");
+#endif
 
+#if DEBUG_BANNER_ENABLE || DEBUG_HEARTBEAT_ENABLE
 static void Debug_Send(const char *text);
+#endif
 
 /* FreeRTOS 入口，在 HAL 与外设初始化完成后由 main() 调用。 */
 void freertos_start(void)
@@ -64,12 +82,17 @@ static void StartTask(void *pvParameters)
 {
     (void)pvParameters;
 
+    Vofa_Init(VOFA_MODE_JUSTFLOAT);
+    Climb_Init();
+
+#if DEBUG_BANNER_ENABLE || DEBUG_HEARTBEAT_ENABLE
     (void)xTaskCreate(DebugTask,
                       "DebugTask",
                       (configSTACK_DEPTH_TYPE)DEBUG_TASK_STACK,
                       NULL,
                       (UBaseType_t)DEBUG_TASK_PRIORITY,
                       &debug_task_handle);
+#endif
 
     (void)xTaskCreate(MotorTask,
                       "MotorTask",
@@ -85,14 +108,24 @@ static void StartTask(void *pvParameters)
                       (UBaseType_t)REMOTE_TASK_PRIORITY,
                       &remote_task_handle);
 
+    (void)xTaskCreate(VofaTask,
+                      "VofaTask",
+                      (configSTACK_DEPTH_TYPE)VOFA_TASK_STACK,
+                      NULL,
+                      (UBaseType_t)VOFA_TASK_PRIORITY,
+                      &vofa_task_handle);
+
     vTaskDelete(NULL);
 }
 
+#if DEBUG_BANNER_ENABLE || DEBUG_HEARTBEAT_ENABLE
 /* 调试任务：验证调度器与 HAL 时基都在工作，同时给后续日志留输出口。 */
 static void DebugTask(void *pvParameters)
 {
     TickType_t last_wake_time = xTaskGetTickCount();
+#if DEBUG_HEARTBEAT_ENABLE
     uint32_t heartbeat_div = 0U;
+#endif
 
     (void)pvParameters;
 
@@ -113,6 +146,7 @@ static void DebugTask(void *pvParameters)
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(DEBUG_TASK_PERIOD_MS));
     }
 }
+#endif
 
 /* 电机任务：固定 1 kHz 收反馈、跑闭环、发 CAN，周期与 PID 参数标定绑定。 */
 static void MotorTask(void *pvParameters)
@@ -123,10 +157,12 @@ static void MotorTask(void *pvParameters)
 
     for (;;)
     {
-        M2006_Update();
         DM4310_V12_Update();
         Chassis_Lift_Update();
         Sky_Gripper_Update();
+        int16_t wheels[4];
+        Chassis_Control_Update(wheels);
+        M2006_UpdateWithWheels(wheels);
         vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(MOTOR_TASK_PERIOD_MS));
     }
 }
@@ -146,6 +182,44 @@ static void RemoteTask(void *pvParameters)
     }
 }
 
+/* VOFA+ 波形任务：3 个摇杆通道 + 4 个轮的 目标/实际/电流，共 15 通道。 */
+static void VofaTask(void *pvParameters)
+{
+    TickType_t last_wake_time = xTaskGetTickCount();
+    float wave[15];
+    DJI_Motor_t *motor;
+
+    (void)pvParameters;
+
+    for (;;)
+    {
+        wave[0] = (float)Elrs.left_y;
+        wave[1] = (float)Elrs.right_x;
+        wave[2] = (float)Elrs.left_x;
+
+        for (uint8_t index = 0U; index < 4U; index++)
+        {
+            motor = DJI_Motor_Get_M3508(chassis_config.motor_id[index]);
+            if (motor == NULL)
+            {
+                wave[3 + index * 3] = 0.0f;
+                wave[4 + index * 3] = 0.0f;
+                wave[5 + index * 3] = 0.0f;
+            }
+            else
+            {
+                wave[3 + index * 3] = (float)motor->target_speed;
+                wave[4 + index * 3] = (float)motor->speed;
+                wave[5 + index * 3] = (float)motor->current;
+            }
+        }
+
+        Vofa_Send(wave, 15U);
+        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(VOFA_TASK_PERIOD_MS));
+    }
+}
+
+#if DEBUG_BANNER_ENABLE || DEBUG_HEARTBEAT_ENABLE
 /* 阻塞式发送一段字符串，仅供调试任务使用。 */
 static void Debug_Send(const char *text)
 {
@@ -154,6 +228,7 @@ static void Debug_Send(const char *text)
                             (uint16_t)strlen(text),
                             DEBUG_UART_TIMEOUT_MS);
 }
+#endif
 
 /* 任务栈溢出时停在调试器友好的状态。 */
 void vApplicationStackOverflowHook(TaskHandle_t task, char *task_name)

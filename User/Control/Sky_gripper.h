@@ -47,7 +47,7 @@ typedef struct
 /* 在 M2006_Init() 后、启动 CAN 前调用，统一注册并初始化夹爪各轴。 */
 void Sky_Gripper_Init(void);
 
-/* 1 kHz：升降初始化流程 + 夹爪/旋转更新，在 MotorTask 的 M2006_Update() 后调用。 */
+/* 1 kHz：升降初始化流程 + 夹爪/旋转更新，在 MotorTask 的 CAN2 统一组帧前调用。 */
 void Sky_Gripper_Update(void);
 
 /*============================== ID1 角度关节 ==============================*/

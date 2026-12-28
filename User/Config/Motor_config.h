@@ -90,10 +90,12 @@
 #define M3508_EXTENSION_ID              3U                                        // CAN2 电调 ID，1..8 且不能重复，改动须同步电调
 #define M3508_GEAR_RATIO                (3591.0f / 187.0f)                        // 转子圈/输出圈，>0，增大会减小换算出的速度和位移
 #define M3508_MM_PER_OUTPUT_REV         (3.14159265f * 2.0f * 33.0f)              // 单齿条 mm/rev，π × 模数 × 齿数，>0，换齿轮后同步修改
-#define M3508_TORQUE_CONST_NM_PER_A     0.30f                                     // 输出轴转矩常数，N·m/A，>0，增大只提高估算转矩
-#define M3508_CURRENT_LIMIT_A           1.50f                                     // 伸缩电流上限，A，0..20；增大可提高推力，也会增大冲击和发热
-#define M3508_SEEK_CURRENT_LIMIT_A      1.20f                                     // 速度模式寻端限流，A，0..M3508_CURRENT_LIMIT_A；增大可提高寻端推力和挡块冲击
-#define M3508_SPEED_LIMIT_RAD_S         6.24f                                     // 前伸和回缩速度上限，rad/s，>0，对应 205.9 mm/s，增大会增大撞限冲击
+#define M3508_TORQUE_CONST_NM_PER_A     0.80f                                     // 输出轴转矩常数，N·m/A，>0，增大只提高估算转矩
+#define M3508_CURRENT_LIMIT_A           2.50f                                     // 伸缩电流上限，A，0..20；增大可提高推力，也会增大冲击和发热
+#define M3508_SEEK_CURRENT_LIMIT_A      3.20f                                     // 寻端限流，A，0..20；实际取与伸缩总限流的较小值，增大会提高推力上限
+#define M3508_SPEED_LIMIT_RAD_S         9.24f                                     // 伸缩基准限速，rad/s，>0，对应约 305 mm/s；增大也会提高放置前伸限速
+#define M3508_PLACE_SPEED_SCALE         1.5f                                      // 普通放置前伸倍率，无量纲，>=1；1.5 对应 13.86 rad/s，增大将加大前端冲击
+#define M3508_FORWARD_DECEL_RAD_S2      10.0f                                     // 加速前伸时的规划减速度，rad/s²，>0；调小会更早减速
 #define M3508_POSITION_KP               30.0f                                     // 回缩位置环比例，(rad/s)/rev，>0，增大使减速开始得更晚
 #define M3508_POSITION_DEADBAND_MM      0.35f                                     // 3508 位置外环死区，mm，0..回缩到位容差；增大可减少反复纠偏，内环继续保持
 #define M3508_SPEED_KP                  0.75f                                     // 速度环比例，A/(rad/s)，>=0，增大会提高起步推力
@@ -101,7 +103,8 @@
 #define M3508_OFFLINE_TIMEOUT_MS        10U                                       // 反馈超时，ms，>0，增大会延迟断线停机
 
 /*============================== CAN2 共用电机表 ==============================*/
-/* 格式 { CAN ID, 方向, 角色 }；ID 1~8 不能重复，最多 8 台。
+#define CAN2_GROUP_TX_DIV               2U                                        // 发送分频，1..255 个 1 ms 控制周期；增大降低总线占用，增加指令间隔
+/* 格式 { CAN ID, 方向, 角色 }；ID1..3 为夹爪，ID4..7 由底盘使用。
  * 角色决定套用上面哪一组参数，新增电机时从 M2006_ROLE_* 里选。 */
 #define M2006_MOTOR_TABLE \
 { \
