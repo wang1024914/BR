@@ -2,8 +2,8 @@
 
 /* 爬升参数：L2 顶面比 L1 高 300 mm；底盘最低位为 0（打印件顶住铝架），
  * 支撑杆落面时底盘升高量按支撑杆离地间隙修正，现场实测后改这里。 */
-#define CLIMB_SUPPORT_MM    283.0f   /* 支撑杆落到 L2 顶面时底盘相对最低位的高度：L2 高 300 − 离地 17 */
-#define CLIMB_CLEAR_MM      30.0f    /* 前支撑越 L2 边的抬高余量，升到 283+20 越过边沿，前进后再落回 283 */
+#define CLIMB_SUPPORT_MM    314.0f   /* 爬台阶时底盘升到最高行程：= LIFT_TRAVEL_MM 314 */
+#define CLIMB_CLEAR_MM      0.0f     /* 前支撑越 L2 边的抬高余量：支撑高度已取最大行程 */
 #define CLIMB_WHEEL_MM      0.0f     /* 抬轮后该组 RS02 回到最低位，轮底到 L2 顶面 */
 #define CLIMB_TOLERANCE_MM  3.0f     /* 位置到达判定公差，别小于 RS02 闭环抖动 */
 

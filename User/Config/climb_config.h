@@ -1,8 +1,10 @@
 #pragma once
 
+#include "Chassis_lift_config.h"   // 引用 LIFT_TRAVEL_MM，爬台阶时升到最高行程
+
 /*============================== 爬升高度 ==============================*/
-#define CLIMB_SUPPORT_MM           283.0f   // 支撑杆落到 L2 顶面时四组 RS02 伸出量/底盘升高量，mm；L2 高 300 − 支架离地 17
-#define CLIMB_CLEAR_MM             30.0f    // 前支撑越 L2 边的抬高余量，mm；前支撑先升到 SUPPORT+CLEAR（313）越过边沿，前进后再落回 SUPPORT 撑面；受 LIFT_TRAVEL_MM 314 限制，再往上要改行程上限
+#define CLIMB_SUPPORT_MM           LIFT_TRAVEL_MM   // 爬台阶时四组 RS02 伸出量/底盘升高量，mm；升到最高（= LIFT_TRAVEL_MM 314），轮组收回零位时轮底高出 L2 顶面 14
+#define CLIMB_CLEAR_MM             0.0f     // 前支撑越 L2 边的抬高余量，mm；支撑高度已取最大行程，余量置 0
 #define CLIMB_WHEEL_MM             0.0f     // 抬轮阶段该组轮组收回到机械零位（高度 0），mm；此时轮底比 L2 顶面低 17（支架离地间隙）
 
 /*============================== 爬升行驶 ==============================*/
