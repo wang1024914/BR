@@ -61,6 +61,7 @@ static void RS02_RxCallback(BSP_CAN_Bus_e source, const BSP_CAN_Frame_t *frame)
         {
             feedback[i].mech_rad = value;
             feedback[i].mech_ms = HAL_GetTick();
+            feedback[i].mech_valid = 1U;
         }
         else if (index == MODE && frame->data[4] == 2U) { speed_ack[i] |= 1U; }
         else if (index == SPEED && value == 0.0f) { speed_ack[i] |= 2U; }
@@ -71,6 +72,7 @@ static void RS02_RxCallback(BSP_CAN_Bus_e source, const BSP_CAN_Frame_t *frame)
     if ((frame->id >> 24) != 2U) { return; }
     feedback[i] = (RS02_Feedback_t){
         .mech_rad = feedback[i].mech_rad, .mech_ms = feedback[i].mech_ms,
+        .mech_valid = feedback[i].mech_valid,
         .position_rad  = ReadBE(frame->data) * (2 * POS_MAX / 65535.0f) - POS_MAX,
         .speed_rad_s   = ReadBE(frame->data + 2) * (2 * SPEED_MAX / 65535.0f) - SPEED_MAX,
         .torque_nm     = ReadBE(frame->data + 4) * (2 * TORQUE_MAX / 65535.0f) - TORQUE_MAX,

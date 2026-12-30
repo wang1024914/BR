@@ -25,6 +25,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Device/Remote/remote_revice.c
 
     ../vofa+/vofa.cpp
+
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE

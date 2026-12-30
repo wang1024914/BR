@@ -4,7 +4,5 @@
 #define PI 3.1415926f
 
 void Chassis_Control_Update(void);
-void Chassis_AutoDrive(float vx_mm_s);
-void Chassis_AutoRelease(void);
 
 #endif

@@ -108,7 +108,7 @@ motor_3508.ID1.target_speed = 500;
 CAN1_Send_DJI_Motor(&motor_3508.ID1, SPEED_CONTROL);
 ```
 
-M2006 用单位接口，先使能再下发目标（`MotorTask` 会 1 kHz 自动跑闭环并发帧）：
+M2006 用单位接口，先使能再下发目标（本版停发 M2006，确认总线并恢复周期调度后才生效）：
 
 ```c
 (void)M2006_SetEnabled(1U, true);
@@ -126,39 +126,25 @@ if (M2006_GetState(1U, &state) == M2006_OK) {
 
 **注意**：`CAN1/2/3_Send_DJI_Motor()` 需要周期调用（建议 1 ms）；反馈
 （`ecd`/`speed`/`current`/`temperature`）在 CAN 中断里自动更新。
-MotorTask 周期更新 M2006 和底盘升降，不自动发送其他 DJI 电机的控制帧。
+ChassisTask 统一调度 M3508、爬升和 RS02。M2006 暂停发送。
 
 ### RS02 底盘升降
 
 CAN3（CN6）上 ID 1 至 4 依次为右前、右后、左后、左前，夹爪方向为前。上电先由 `RS02_Init()` 注册反馈。首次升降前四角须位于机械最低位，首次使能后用四台电机的多圈机械角取零。
 
-在同一电机任务中单次调用 `Chassis_Lift_Move(200.0f)` 请求相对零点 200 mm 的高度，返回值表示是否受理。用 `Chassis_Lift_At(200.0f)` 判断到位，下降用 `Chassis_Lift_Move(0.0f)`。`Chassis_Lift_Update()` 已接入 MotorTask，调用方无需重复调度。故障用 `Chassis_Lift_Fault()` 查询，运动中调用 `Chassis_Lift_Stop()` 会锁存停止并请求零速。零速下仍可能带力，复位前应先可靠支撑。
+在同一电机任务中单次调用 `Chassis_Lift_Move(200.0f)` 请求相对零点 200 mm 的高度，返回值表示是否受理。用 `Chassis_Lift_At(200.0f)` 判断到位，下降用 `Chassis_Lift_Move(0.0f)`。`Chassis_Lift_Update()` 已接入 ChassisTask，调用方无需重复调度。故障用 `Chassis_Lift_Fault()` 查询，运动中调用 `Chassis_Lift_Stop()` 会锁存停止并请求零速。零速下仍可能带力，复位前应先可靠支撑。
 
-参数在 `User/Config/Chassis_lift_config.h`。RS02 内部速度闭环，控制周期 5 ms，限速 150 mm/s，加速度 250 mm/s²，轨迹减速度 200 mm/s²，预留制动响应 35 ms。四角高差限值 6 mm，位置和状态反馈时限 25 ms，单轴电流限制 4 A，转矩限制 4 N·m。
+参数在 `User/Config/Chassis_lift_config.h`。RS02 内部速度闭环，控制周期 5 ms，前组限速 250 mm/s、后组 200 mm/s，加速度 250 mm/s²，轨迹减速度 200 mm/s²，预留制动响应 35 ms。四角高差限值 6 mm，位置和状态反馈时限 25 ms，单轴电流限制 4 A，转矩限制 4 N·m。
 
-正式工程尚未绑定升降触发，上电不自动使能 RS02。
+上电不自动使能 RS02。B 选择爬升模式，C 选方向，E 确认，D 锁定停止，参见 [调车手册](<BR 遥控器控制手册.md>)。
 
 ## 2.6 遥控接收（UART7 + ELRS/CRSF）
 
-从 `Code` 工程**原样迁移**：`User/Device/Remote/remote_revice.c`（216 行）与 `.h`，
-以及空占位的 `remote_control.c/h`（`Code` 里本来就是 0 字节）。两处代码逻辑未作任何修改。
-
-### 数据通路
-
-```
-ELRS 接收机 --(ETH 3 脚 TX)--> CN2 4 脚 PE7(UART7_RX)
-        UART7 420000 8N1
-        DMA1_Stream0 循环接收 + IDLE 事件
-        HAL_UARTEx_RxEventCallback()  -> 按字节找 0xC8 帧头、读长度、组整帧
-        RC_Frame_Analysis()           -> 解析 16 通道，写 volatile ELRS_t Elrs
-        2 ms RemoteTask 里调 RC_Receive()（正常立即返回，UART 出错时重挂 DMA）
-```
-
-上层直接读 `Elrs.right_x` / `Elrs.left_y` / `Elrs.A` 等联合体成员，不必记 `ch[]` 下标。
+UART7 420000 8N1 通过 DMA1_Stream0 循环接收。通道帧通过帧头、长度、类型与 CRC 校验后更新 0～11 通道，保留通道 12～15 清零。底盘使用 `RC_Read()` 读取带时间有效性和会话编号的完整快照。中断报告错误会使输入失效，RemoteTask 尝试重挂 DMA。连续合法的保持值仍需接收机端处理。
 
 ### 缓冲区位置（关键）
 
-`remote_revice.c` 里的 `static uint8_t rx_buff[64]` 是 DMA 的目的地址。因为代码保持原样未改，
+`remote_revice.c` 里的 `static uint8_t rx_buff[64]` 是 DMA 的目的地址。
 它的落点是靠**链接脚本**决定的：`STM32H723xG_flash.ld` 里新增了 `.dma_buffer` 段（放在 **RAM_D2**），
 并把 `.bss.rx_buff` 从 `.bss` 的通配里抢过来。
 
@@ -183,23 +169,14 @@ arm-none-eabi-nm build/Debug/BR.elf | grep rx_buff
 > ⚠️ 这段是**按变量名耦合**的：如果以后把 `rx_buff` 改名，必须同步改链接脚本，
 > 否则它会静默落回 DTCM，现象是"DMA 启动正常却一帧都收不到"。
 
-### 已知问题（原样迁移，暂未修）
-
-1. `RC_Frame_Analysis()` 里 `int16_t channels[16]` 只赋值了 `[0..11]`，随后循环把 16 个都拷进
-   `Elrs.ch[]`，所以 `ch[12..15]` 是栈上的随机值。
-2. `RC_Start_DMA()` 清了 UART 错误标志，但没关 `USART_CR3_EIE`。连续流接收时一次 ORE
-   就可能把 DMA 中止，建议按手册加上 `CLEAR_BIT(huart7.Instance->CR3, USART_CR3_EIE)`。
-3. 摇杆死区判 `±5`、拨档阈值 594/1395、按键阈值 992，都在 CRSF 原始值域（172~1811）上，
-   与 `ELRS_t` 注释暗示的语义不一致；死区实际几乎不起作用。
-4. `Elrs` 是 `volatile` 结构体，跨任务/中断读写没有临界区保护，多字节成员可能被撕裂。
-
 ## 3. 任务
 
 | 任务 | 栈（字） | 优先级 | 周期 | 作用 |
 |---|---|---|---|---|
 | StartTask | 256 | 1 | 一次性 | 创建其余任务后自删 |
 | DebugTask | 512 | 1 | 10 ms | 上电横幅 + 1 s 心跳，验证调度器与 HAL 时基 |
-| MotorTask | 256 | 4 | 1 ms | M2006 闭环及 RS02 底盘升降更新 |
+| ChassisTask | 768 | 5 | 1 ms | 爬升与底盘轮速控制，RS02 内部分频至 5 ms |
+| VofaTask | 512 | 1 | 20 ms | 17 路波形，最后两路为爬升状态和里程 |
 | RemoteTask | 256 | 4 | 2 ms | 调 `RC_Receive()`，维持 UART7 DMA 接收 |
 
 新增任务见 `AGENTS.md` 第 3 节。`configMAX_PRIORITIES = 8`，可用 0–7。
@@ -226,7 +203,7 @@ arm-none-eabi-nm build/Debug/BR.elf | grep rx_buff
    现象是程序像没运行。若怀疑晶振，先把 `.ioc` 的 RCC 源临时改回 HSI 复现排查。
 2. **FDCAN 没有硬件滤波器**：靠全局滤波器"标准帧全部接受进 FIFO0，扩展帧与远程帧丢弃"。
    多电机总线若出现 FIFO 溢出，再按重点 ID 配 1~2 个标准滤波器。
-3. **UART 全部只有轮询**：没有 DMA 也没有中断，做遥控/上位机接收前要补。
+3. UART7 使用 DMA 和中断，USART1 轮询发送 VOFA+。
 4. **`printf` 不可用**：`__io_putchar()` 无实现，调用 printf 会跳飞。目前调试输出走
    `HAL_UART_Transmit`。需要 printf 时，在 `User/Application` 下实现
    `int __io_putchar(int ch)` 重定向到 `DEBUG_UART_HANDLE` 即可。
@@ -236,14 +213,8 @@ arm-none-eabi-nm build/Debug/BR.elf | grep rx_buff
 6. **DMA 缓冲区不能放 DTCM**：当前链接脚本 `.bss` 全在 DTCMRAM，
    而 DMA1/DMA2 访问不到 DTCM。以后加 DMA 时，缓冲区要放到 RAM_D1/RAM_D2
    （在链接脚本里新增段并用 `__attribute__((section(...)))` 指定）。
-7. **遥控已迁入**（`User/Device/Remote/`，UART7 PE7/PE8 @420000 + DMA1_Stream0 循环接收），
-   4 条遗留缺陷见第 2.6 节末尾，均**未修**（按"原样迁移"的约定）。`Doc/BR 遥控器控制手册.md`
-   尚未创建，改动遥控逻辑时需要补。其余四个串口用途仍未定义。
-8. **DJI 发送接口每调用一次就发一整帧**（从 `Code` 原样继承）：`0x200/0x1FF/0x2FF`
-   一帧承载 4 个电机，现在给单个电机调一次 `CANx_Send_DJI_Motor()` 就会整帧发出，
-   其余 3 个 slot 仍是旧值。8 个电机接同一路 CAN 时会多出数倍总线负载，
-   接控制层前建议改成“先填满 4 个 slot，再由一个任务统一发帧”。
-   M2006 已换成独立驱动（`m2006.c`），由 `MotorTask` 1 kHz 统一组帧，不再有这个问题。
+7. UART7 遥控数据见第 2.6 节，调车操作见 [遥控器控制手册](<BR 遥控器控制手册.md>)。
+8. 底盘通过 `DJI_Motor_Send_Group()` 一次提交四轮，各标识符每周期分别发一帧。
 9. **M2006 驱动独占 0x200/0x1FF 控制帧**：`m2006.c` 每个周期整帧下发 4 个 slot。
    同一路 CAN 上如果还有 M3508 通过 `dji_motor.c` 发 `0x200/0x1FF`，两套驱动的
    整帧会互相覆盖。要么把 M3508 放到另一路 CAN，要么只保留一个 `0x200` 帧的

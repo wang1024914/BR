@@ -32,6 +32,7 @@ static const char *Stage_Name(Climb_Stage_e stage)
         case CLIMB_DOWN_REAR_DRIVE:  return "DOWN_REAR_DRIVE";
         case CLIMB_DOWN_FRONT_DRIVE: return "DOWN_FRONT_DRIVE";
         case CLIMB_DOWN_FRONT_LOWER: return "DOWN_FRONT_LOWER";
+        case CLIMB_DOWN_FRONT_OFF:   return "DOWN_FRONT_OFF";
         case CLIMB_DOWN_LOWER:    return "DOWN_LOWER";
         case CLIMB_DOWN_DONE:     return "DOWN_DONE";
     }
@@ -133,7 +134,7 @@ int main(void)
                 break;
             case CLIMB_LIFT_REAR:
                 Expect_Targets(action.target_mm, 0.0f, 0.0f);
-                expect(action.drive == 0, "抬后轮不动");
+                expect(action.drive == 1, "抬后轮同时前进");
                 break;
             case CLIMB_REAR_SUPPORT:
                 Expect_Targets(action.target_mm, 0.0f, 0.0f);
@@ -173,7 +174,7 @@ int main(void)
     {
         const Climb_Stage_e expected_down[] = {
             CLIMB_DOWN_EDGE, CLIMB_DOWN_REAR_DRIVE, CLIMB_DOWN_REAR_LOWER,
-            CLIMB_DOWN_FRONT_DRIVE, CLIMB_DOWN_FRONT_LOWER, CLIMB_DOWN_LOWER,
+            CLIMB_DOWN_FRONT_DRIVE, CLIMB_DOWN_FRONT_LOWER, CLIMB_DOWN_FRONT_OFF, CLIMB_DOWN_LOWER,
             CLIMB_DOWN_DONE
         };
         int down_ticks = 0;
@@ -197,7 +198,7 @@ int main(void)
             }
 
             if (stage == CLIMB_DOWN_EDGE || stage == CLIMB_DOWN_REAR_DRIVE ||
-                stage == CLIMB_DOWN_FRONT_DRIVE)
+                stage == CLIMB_DOWN_FRONT_DRIVE || stage == CLIMB_DOWN_FRONT_OFF)
             {
                 down_drive_ticks++;
                 if (down_drive_ticks >= 5)
@@ -218,7 +219,7 @@ int main(void)
                     break;
                 case CLIMB_DOWN_REAR_LOWER:
                     Expect_Targets(action.target_mm, 0.0f, 314.0f);
-                    expect(action.drive == 0, "后组下降到 L1 高度");
+                    expect(action.drive == -1, "后组下降同时后退");
                     break;
                 case CLIMB_DOWN_FRONT_DRIVE:
                     Expect_Targets(action.target_mm, 0.0f, 314.0f);
@@ -227,6 +228,10 @@ int main(void)
                 case CLIMB_DOWN_FRONT_LOWER:
                     Expect_Targets(action.target_mm, 314.0f, 314.0f);
                     expect(action.drive == 0, "前组下降到 L1 高度");
+                    break;
+                case CLIMB_DOWN_FRONT_OFF:
+                    Expect_Targets(action.target_mm, 314.0f, 314.0f);
+                    expect(action.drive == -1, "前支撑杆退下 L2");
                     break;
                 case CLIMB_DOWN_LOWER:
                     Expect_Targets(action.target_mm, 0.0f, 0.0f);

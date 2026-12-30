@@ -16,7 +16,8 @@ typedef enum
 typedef enum
 {
     SPEED_CONTROL = 0U,
-    ANGLE_CONTROL
+    ANGLE_CONTROL,
+    ZERO_CURRENT
 } DJI_Control_Mode_e;
 
 /*---------------------------------------------------------------DJI电机统一结构体---------------------------------------------------------------*/
@@ -28,10 +29,11 @@ typedef struct
     uint16_t ecd;                       //当前机械角度，范围0~8191
     uint16_t last_ecd;                  //上一次机械角度
     int32_t total_ecd;                  //累计机械角度
-    int16_t speed;                      //反馈转速
+    volatile int16_t speed;             //反馈转速
     int16_t current;                    //反馈电流或转矩电流
     uint8_t temperature;                //电机温度
-    uint8_t first_receive;              //首次接收标志
+    volatile uint32_t last_rx_ms;      // 最近一次有效反馈的 HAL 时间戳，ms
+    volatile uint8_t first_receive;     //首次接收标志
 
     int16_t target_speed;               //目标转速
     int32_t target_ecd;                 //目标累计角度

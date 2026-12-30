@@ -12,8 +12,10 @@ enum { FRONT, REAR, GROUPS = 2 };
 static const float direction[CORNERS] = {1.0f, -1.0f, 1.0f, -1.0f};
 static const unsigned char group_of[CORNERS] = {FRONT, REAR, REAR, FRONT};
 static const unsigned char group_corner[GROUPS][2] = {{0U, 3U}, {1U, 2U}};
+static const float group_speed[GROUPS] = {LIFT_FRONT_SPEED_MM_S, LIFT_REAR_SPEED_MM_S};
 static float zero[CORNERS], filtered_velocity[CORNERS];
 static uint32_t phase_ms, settle_ms[GROUPS];
+static bool lift_sync;
 static float settle_min[CORNERS], settle_max[CORNERS];
 
 static float goal_mm[GROUPS], target_speed_mm_s[GROUPS], target_pos_mm[GROUPS];
@@ -67,6 +69,9 @@ bool Chassis_Lift_MoveGroups(float front_mm, float rear_mm)
     }
     else if (chassis_lift_state == HOLDING) { chassis_lift_state = MOVING; }
     else { return false; }
+    // 同一起点和终点的四角升降共用轨迹，单组下放仍独立规划。
+    lift_sync = front_mm == rear_mm && target_pos_mm[FRONT] == target_pos_mm[REAR] &&
+                front_mm != target_pos_mm[FRONT];
     for (unsigned g = 0; g < GROUPS; g++)
     {
         goal_mm[g] = mm[g];
@@ -98,7 +103,145 @@ bool Chassis_Lift_Fault(void) { return chassis_lift_fault != NO_FAULT; }
 void Chassis_Lift_Stop(void)
 {
     if (chassis_lift_state == ENABLING) { StopBeforeRise(USER_STOP); }
-    else if (chassis_lift_state == MOVING) { HoldHere(USER_STOP); }
+    else if (chassis_lift_state == MOVING)
+    {
+        HoldHere(USER_STOP);
+        ZeroSpeed();
+    }
+}
+
+bool Chassis_Lift_ResetStop(void)
+{
+    if (!chassis_lift_fault) { return Chassis_Lift_At(0.0f); }
+    if (chassis_lift_fault != USER_STOP) { return false; }
+    if (chassis_lift_state == ABORTED)
+    {
+        /* 使能未完成，尚未下发非零速度。 */
+        chassis_lift_state = IDLE;
+        chassis_lift_fault = NO_FAULT;
+        return true;
+    }
+    if (chassis_lift_state != HOLDING) { return false; }
+
+    /* 保留首次使能时的零点。四角反馈不全、未回到底或仍在运动时禁止复位。 */
+    for (unsigned i = 0; i < CORNERS; ++i)
+    {
+        RS02_Feedback_t fb;
+        if (!RS02_GetFeedback(i + 1U, &fb) || fb.state != 2U || fb.fault ||
+            !fb.mech_valid || HAL_GetTick() - fb.mech_ms > LIFT_FEEDBACK_MS ||
+            HAL_GetTick() - fb.last_rx_ms > LIFT_FEEDBACK_MS ||
+            !(fabsf(fb.mech_rad - zero[i]) * LIFT_MM_PER_RAD <= LIFT_TOL_MM) ||
+            !(fabsf(fb.speed_rad_s) <= LIFT_SETTLE_RAD_S)) { return false; }
+    }
+    for (unsigned g = 0; g < GROUPS; ++g)
+    {
+        goal_mm[g] = target_pos_mm[g] = target_speed_mm_s[g] = 0.0f;
+        settle_ms[g] = 0U;
+    }
+    chassis_lift_target_mm = 0.0f;
+    chassis_lift_fault = NO_FAULT;
+    return true;
+}
+
+static float Lift_SpeedLimit(unsigned g)
+{
+    return lift_sync ? fminf(group_speed[FRONT], group_speed[REAR]) : group_speed[g];
+}
+
+// 上升跟随最低角，回落跟随最高角，目标只在允许的领先量内推进。
+static void Lift_Plan(unsigned g, float low, float high, float dt)
+{
+    const float pos = target_pos_mm[g];
+    if (pos == goal_mm[g])
+    {
+        target_speed_mm_s[g] = 0.0f;
+        return;
+    }
+
+    const float remaining = fabsf(goal_mm[g] - pos);
+    const float lead = LIFT_START_LEAD_MM;
+    const float room = goal_mm[g] > pos ? low + lead - pos : pos - high + lead;
+    const float speed = fminf(Lift_SpeedLimit(g), fabsf(target_speed_mm_s[g]) + LIFT_ACCEL_MM_S2 * dt);
+    const float brake = sqrtf(2.0f * LIFT_DECEL_MM_S2 * remaining);
+    const float step = Clamp(fminf(speed, brake) * dt, 0.0f, fmaxf(room, 0.0f));
+    target_pos_mm[g] = step >= remaining ? goal_mm[g] : pos + copysignf(step, goal_mm[g] - pos);
+    target_speed_mm_s[g] = (target_pos_mm[g] - pos) / dt;
+}
+
+// 共同升降时保留最近一个判稳窗口，避免到顶微调仍与窗口外的旧高度比较。
+static float Lift_Span(unsigned i, float height)
+{
+    enum { SAMPLES = (LIFT_SETTLE_MS + LIFT_PERIOD_MS - 1) / LIFT_PERIOD_MS + 1 };
+    static float history[CORNERS][SAMPLES];
+    static unsigned count[CORNERS], next[CORNERS];
+
+    const unsigned g = group_of[i];
+    if (!lift_sync)
+    {
+        settle_min[i] = settle_ms[g] ? fminf(settle_min[i], height) : height;
+        settle_max[i] = settle_ms[g] ? fmaxf(settle_max[i], height) : height;
+        return settle_max[i] - settle_min[i];
+    }
+
+    if (!settle_ms[g])
+    {
+        count[i] = 0;
+        next[i] = 0;
+    }
+    history[i][next[i]] = height;
+    next[i] = (next[i] + 1) % SAMPLES;
+    if (count[i] < SAMPLES)
+    {
+        count[i]++;
+    }
+
+    float low = height;
+    float high = height;
+    for (unsigned n = 0; n < count[i]; n++)
+    {
+        low = fminf(low, history[i][n]);
+        high = fmaxf(high, history[i][n]);
+    }
+    return high - low;
+}
+
+static void Lift_Advance(const float low[GROUPS], const float high[GROUPS],
+                         const bool reached[GROUPS], uint32_t now, float dt)
+{
+    if (now - phase_ms >= LIFT_TIMEOUT_MS)
+    {
+        HoldHere(TIMEOUT);
+        return;
+    }
+
+    bool settled = true;
+    for (unsigned g = 0; g < GROUPS; g++)
+    {
+        if (!reached[g] || now - settle_ms[g] < LIFT_SETTLE_MS)
+        {
+            settled = false;
+        }
+    }
+    if (settled)
+    {
+        HoldHere(NO_FAULT);
+        return;
+    }
+
+    if (lift_sync)
+    {
+        Lift_Plan(FRONT, low[FRONT], high[FRONT], dt);
+        target_pos_mm[REAR] = target_pos_mm[FRONT];
+        target_speed_mm_s[REAR] = target_speed_mm_s[FRONT];
+    }
+    else
+    {
+        for (unsigned g = 0; g < GROUPS; g++)
+        {
+            Lift_Plan(g, low[g], high[g], dt);
+        }
+    }
+    chassis_lift_target_mm = (target_pos_mm[FRONT] + target_pos_mm[REAR]) * 0.5f;
 }
 
 void Chassis_Lift_Update(void)
@@ -134,7 +277,7 @@ void Chassis_Lift_Update(void)
         (void)RS02_ReadMechPos(i + 1U);
         valid[i] = RS02_GetFeedback(i + 1U, &angle[i]) &&
                    HAL_GetTick() - angle[i].last_rx_ms <= LIFT_FEEDBACK_MS &&
-                   angle[i].mech_ms && HAL_GetTick() - angle[i].mech_ms <= LIFT_FEEDBACK_MS;
+                   angle[i].mech_valid && HAL_GetTick() - angle[i].mech_ms <= LIFT_FEEDBACK_MS;
         motor_fault = motor_fault || (valid[i] && angle[i].fault);
         valid[i] = valid[i] && angle[i].state == 2U && angle[i].fault == 0U;
         ready = ready && valid[i];
@@ -168,6 +311,7 @@ void Chassis_Lift_Update(void)
         const unsigned char g = group_of[i];
         const float height = direction[i] * (angle[i].mech_rad - zero[i]) * LIFT_MM_PER_RAD;
         chassis_lift_height_mm[i] = height;
+        chassis_lift_torque_nm[i] = angle[i].torque_nm;
         const float speed = direction[i] * angle[i].speed_rad_s;
         filtered_velocity[i] += LIFT_SPEED_ALPHA * (speed - filtered_velocity[i]);
         lowest[g] = fminf(lowest[g], height);
@@ -175,10 +319,9 @@ void Chassis_Lift_Update(void)
         if (reached[g])
         {
             /* 按计圈角的实际位移判稳，避免瞬时测速噪声反复清零计时。 */
-            settle_min[i] = settle_ms[g] ? fminf(settle_min[i], height) : height;
-            settle_max[i] = settle_ms[g] ? fmaxf(settle_max[i], height) : height;
+            const float span = Lift_Span(i, height);
             reached[g] = fabsf(height - goal_mm[g]) <= LIFT_TOL_MM &&
-                         settle_max[i] - settle_min[i] <= LIFT_SETTLE_SPAN_MM &&
+                         span <= LIFT_SETTLE_SPAN_MM &&
                          fabsf(filtered_velocity[i]) <= LIFT_SETTLE_RAD_S;
         }
     }
@@ -187,6 +330,13 @@ void Chassis_Lift_Update(void)
         if (!(valid[group_corner[g][0]] && valid[group_corner[g][1]])) { reached[g] = false; }
         if (!reached[g]) { settle_ms[g] = 0U; }
         else if (!settle_ms[g]) { settle_ms[g] = now; }
+    }
+
+    if (lift_sync && chassis_lift_state == MOVING)
+    {
+        // 用前组存放四角公共轨迹，检查高差和跟随误差也使用四角的实际极值。
+        lowest[FRONT] = fminf(lowest[FRONT], lowest[REAR]);
+        highest[FRONT] = fmaxf(highest[FRONT], highest[REAR]);
     }
 
     if (!chassis_lift_fault)
@@ -204,30 +354,7 @@ void Chassis_Lift_Update(void)
         else if (bad_limit || bad_track) { HoldHere(LIMIT); }
         else if (chassis_lift_state == MOVING)
         {
-            bool settled = true;
-            for (unsigned g = 0; g < GROUPS; g++)
-            {
-                if (!reached[g] || now - settle_ms[g] < LIFT_SETTLE_MS) { settled = false; }
-            }
-            if (now - phase_ms >= LIFT_TIMEOUT_MS) { HoldHere(TIMEOUT); }
-            else if (settled) { HoldHere(NO_FAULT); }
-            else
-            {
-                for (unsigned g = 0; g < GROUPS; g++)
-                {
-                    if (target_pos_mm[g] == goal_mm[g]) { target_speed_mm_s[g] = 0.0f; continue; }
-                    const float pos = target_pos_mm[g];
-                    const float remaining = fabsf(goal_mm[g] - pos);
-                    const float lead = LIFT_START_LEAD_MM;
-                    const float room = goal_mm[g] > pos ? lowest[g] + lead - pos : pos - highest[g] + lead;
-                    const float speed = fminf(LIFT_SPEED_MM_S, fabsf(target_speed_mm_s[g]) + LIFT_ACCEL_MM_S2 * dt);
-                    const float brake = sqrtf(2.0f * LIFT_DECEL_MM_S2 * remaining);
-                    const float step = Clamp(fminf(speed, brake) * dt, 0.0f, fmaxf(room, 0.0f));
-                    target_pos_mm[g] = step >= remaining ? goal_mm[g] : pos + copysignf(step, goal_mm[g] - pos);
-                    target_speed_mm_s[g] = (target_pos_mm[g] - pos) / dt;
-                }
-                chassis_lift_target_mm = (target_pos_mm[FRONT] + target_pos_mm[REAR]) * 0.5f;
-            }
+            Lift_Advance(lowest, highest, reached, now, dt);
         }
     }
 
@@ -238,8 +365,9 @@ void Chassis_Lift_Update(void)
         /* 组内速度前馈 + 单角位置误差，等价于组整体跟随与组内调平。 */
         const float gap = target_pos_mm[g] - target_speed_mm_s[g] * dt - chassis_lift_height_mm[i];
         const float trim = Clamp(gap * LIFT_SPEED_KP_S, -LIFT_SPEED_TRIM_MM_S, LIFT_SPEED_TRIM_MM_S);
+        const float limit = Lift_SpeedLimit(g);
         float ref = target_speed_mm_s[g] == 0.0f && fabsf(gap) < LIFT_HOLD_BAND_MM ? 0.0f :
-                          Clamp(target_speed_mm_s[g] + trim, -LIFT_SPEED_MM_S, LIFT_SPEED_MM_S);
+                          Clamp(target_speed_mm_s[g] + trim, -limit, limit);
         /* 预留响应距离 v*t，按单角剩余距离限制接近终点的速度。 */
         const float distance = goal_mm[g] - chassis_lift_height_mm[i];
         if (ref * target_speed_mm_s[g] > 0.0f || ref * distance > 0.0f)
@@ -250,7 +378,6 @@ void Chassis_Lift_Update(void)
         }
         const float prev = chassis_lift_speed_mm_s[i], step = LIFT_ACCEL_MM_S2 * dt;
         chassis_lift_speed_mm_s[i] = Clamp(ref, prev - step, prev + step);
-        chassis_lift_torque_nm[i] = angle[i].torque_nm;
         if (RS02_SetSpeed(i + 1U, direction[i] * chassis_lift_speed_mm_s[i] / LIFT_MM_PER_RAD) != BSP_CAN_OK)
         {
             HoldHere(CAN_ERROR);

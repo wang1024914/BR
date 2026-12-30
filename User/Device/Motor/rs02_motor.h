@@ -7,6 +7,7 @@ typedef struct
 {
     float mech_rad;         // 类型 17，0x7019 负载端计圈角
     uint32_t mech_ms;
+    uint8_t mech_valid;    // 收到过有效计圈角，tick 回绕到 0 时仍有效
     float position_rad;
     float speed_rad_s;
     float torque_nm;

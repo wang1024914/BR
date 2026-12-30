@@ -8,7 +8,8 @@ enum PID_MODE
 {
     PID_POSITION = 1U,
     PID_SPEED,
-    PID_DELTA
+    PID_DELTA,
+    PID_CHASSIS_SPEED   // 底盘专用速度环，独立于其他电机
 };
 
 /*---------------------------------------------------------------PID统一结构体---------------------------------------------------------------*/
@@ -27,6 +28,9 @@ typedef struct
     float pout;                     //比例项输出
     float iout;                     //积分项输出
     float dout;                     //微分项输出
+
+    float kv, ka;                   // 底盘速度和加速度前馈系数
+    float feed;                     // 本拍前馈电流指令
 
     float max_out;                  //总输出限幅
     float max_iout;                 //积分输出限幅

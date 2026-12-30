@@ -18,7 +18,8 @@ typedef enum
 // 选择协议，默认 JustFloat；重新初始化会清掉模式
 void Vofa_Init(Vofa_Mode_e mode);
 
-// 发送一组通道，count 最大 16，从 USART1 发出
+// 波形任务与发送缓冲共用通道数。
+enum { VOFA_CHANNELS = 25 };
 void Vofa_Send(const float *channels, uint8_t count);
 
 #ifdef __cplusplus

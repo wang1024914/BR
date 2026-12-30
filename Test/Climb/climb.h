@@ -27,6 +27,7 @@ typedef enum
     CLIMB_DOWN_REAR_LOWER, /* 后组下降，后轮下到 L1 高度 */
     CLIMB_DOWN_FRONT_DRIVE,/* 倒车到前轮出 L2 边 */
     CLIMB_DOWN_FRONT_LOWER,/* 前组下降，前轮下到 L1 高度 */
+    CLIMB_DOWN_FRONT_OFF,  /* 前支撑杆退下 L2：倒车让前支撑杆离开 L2 边 */
     CLIMB_DOWN_LOWER,      /* 四组回最低位，底盘落到 L1 */
     CLIMB_DOWN_DONE        /* 下降完成 */
 } Climb_Stage_e;

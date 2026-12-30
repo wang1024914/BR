@@ -102,6 +102,12 @@ static int16_t DJI_Motor_Control_Calc(DJI_Motor_t *motor, DJI_Control_Mode_e con
 {
     float output = 0.0f;
 
+    if (control_mode == ZERO_CURRENT)
+    {
+        PID_Clear(motor->speed_pid);
+        motor->current_out = 0;
+        return 0;
+    }
     if (control_mode == ANGLE_CONTROL)
     {
         float speed_set = PID_Calc(motor->angle_pid, (float)motor->target_ecd, (float)motor->total_ecd);
@@ -325,6 +331,7 @@ static void DJI_Motor_Feedback_Update(DJI_Motor_t *motor, const uint8_t receive_
     motor->temperature = receive_data[6];
 
     DJI_Motor_Total_Angle_Update(motor);
+    motor->last_rx_ms = HAL_GetTick();
 }
 
 /*------------------------------------------------------------接收并解析BSP CAN报文------------------------------------------------------------*/
